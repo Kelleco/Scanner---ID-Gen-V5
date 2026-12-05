@@ -10,7 +10,7 @@
     font-src https://fonts.gstatic.com;
     img-src 'self' data: blob:;
     media-src 'self' blob:;
-    connect-src 'self' blob:;
+    connect-src 'self' blob: https://script.google.com https://script.googleusercontent.com;
     manifest-src 'self';
     worker-src 'self';
     object-src 'none';
@@ -52,6 +52,7 @@
     .place-btn { padding: 0 6px; opacity: .35; filter: grayscale(1); }
     .place-btn.placed { opacity: 1; filter: none; }
     .row-flash { background: #fef3c7; transition: background .3s; }
+    tr.conflict { background: #fee2e2; }
   </style>
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
@@ -59,6 +60,7 @@
     <header class="flex items-center justify-between">
       <h1 class="text-xl font-bold">Scanner &amp; ID Gen <span class="text-gray-400 font-normal">V5</span></h1>
     </header>
+    <div id="syncStatus" class="text-xs hidden" aria-live="polite"></div>
 
     <section class="bg-white rounded-lg shadow p-4 space-y-3">
       <div class="flex items-center justify-between">
@@ -181,6 +183,27 @@
       </div>
       <div id="csvStatus" class="text-sm text-gray-600">No CSV loaded — scans will log as NOT FOUND.</div>
     </section>
+
+    <section class="bg-white rounded-lg shadow p-4 space-y-3">
+      <h2 class="font-semibold">Google Sheet sync</h2>
+      <p class="text-xs text-gray-500">Paste the Web app URL and sync key from your Apps Script setup (see the README). Each phone needs this once. Phones on the same Sheet share one scan log and its Reference tab.</p>
+      <form id="syncForm" class="space-y-2">
+        <label class="block">
+          <span class="text-xs text-gray-600">Web app URL</span>
+          <input id="syncUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" class="mt-1 w-full rounded border-gray-300 px-2 py-1 text-sm">
+        </label>
+        <label class="block">
+          <span class="text-xs text-gray-600">Sync key</span>
+          <input id="syncKey" type="password" autocomplete="off" spellcheck="false" placeholder="The TOKEN you set in the script" class="mt-1 w-full rounded border-gray-300 px-2 py-1 text-sm">
+        </label>
+        <div class="flex gap-2 flex-wrap">
+          <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-sm font-medium">Save and connect</button>
+          <button type="button" id="btnSyncNow" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Sync now</button>
+          <button type="button" id="btnSyncOff" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Disconnect this phone</button>
+        </div>
+      </form>
+      <p id="syncState" class="text-sm text-gray-600" aria-live="polite"></p>
+    </section>
   </div>
 
   <div id="clearModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
@@ -293,11 +316,42 @@
       let pendingImport = null;
       const view = { s: 1, tx: 0, ty: 0 };
 
+      // Google Sheet sync (ported from device-tracker): changes go into an
+      // outbox saved on the phone, are pushed when there is signal, and every
+      // response carries the Sheet's full state.
+      const STORAGE_OUTBOX = 'qrtag_outbox';
+      const STORAGE_SYNC = 'qrtag_sync';
+      const STORAGE_REF_HASH = 'qrtag_ref_hash';
+      let outbox = {};
+      let syncCfg = { url: '', token: '' };
+      let syncMode = 'local';
+      let syncOffline = !navigator.onLine, syncErr = '', syncBusy = false, syncAgain = false;
+      let syncConnected = false, lastSync = 0, retryT = 0, pushT = 0;
+      let deferredServer = null;   // server state held back while a cell is being edited or a row dragged
+      let refHash = '';
+      let lastConflictKey = '';
+      let conflictIds = new Set();
+
+      function newRowId() { return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+      // Rows get a stable id (tags are editable) and an order (newest first).
+      function ensureRowMeta(rows) {
+        const base = Date.now();
+        rows.forEach((r, i) => {
+          if (!r.id) r.id = newRowId() + i.toString(36);
+          if (typeof r.order !== 'number' || !isFinite(r.order)) r.order = base - i;
+        });
+      }
+
       function loadState() {
         try {
           const raw = localStorage.getItem(STORAGE_LOG);
           if (raw) log = JSON.parse(raw) || [];
         } catch (_) { log = []; }
+        ensureRowMeta(log);
+        try { outbox = JSON.parse(localStorage.getItem(STORAGE_OUTBOX) || '{}') || {}; } catch (_) { outbox = {}; }
+        try { Object.assign(syncCfg, JSON.parse(localStorage.getItem(STORAGE_SYNC) || '{}') || {}); } catch (_) {}
+        syncMode = syncCfg.url ? 'sheet' : 'local';
+        refHash = localStorage.getItem(STORAGE_REF_HASH) || '';
         try {
           const raw = localStorage.getItem(STORAGE_CONFIG);
           if (raw) Object.assign(config, JSON.parse(raw) || {});
@@ -411,10 +465,12 @@
         csvIndex.byInstall.clear();
         csvIndex.byBarcode.clear();
         let kept = 0;
+        const pairs = [];
         for (const r of rows) {
           const inst = String(r['install no.'] || '').trim();
           const bar = String(r['barcode'] || '').trim();
           if (!inst && !bar) continue;
+          pairs.push([inst, bar]);
           if (inst) {
             csvIndex.byInstall.set(inst, bar);
             const ninst = normalizeInstall(inst);
@@ -429,6 +485,7 @@
           localStorage.setItem(STORAGE_CSV_TEXT, text);
           localStorage.setItem(STORAGE_CSV_NAME, csvIndex.name);
         }
+        return pairs;
       }
 
       function clearCsv() {
@@ -515,7 +572,9 @@
         const status = $('csvStatus');
         const clearBtn = $('btnClearCsv');
         if (csvIndex.count > 0) {
-          status.innerHTML = 'Loaded: <span class="font-semibold">' + csvIndex.count + ' records</span> (' + escHtml(csvIndex.name) + ')';
+          status.innerHTML = (csvIndex.name === SHEET_REF_NAME ? 'From Google Sheet: ' : 'Loaded: ') +
+            '<span class="font-semibold">' + csvIndex.count + ' records</span>' +
+            (csvIndex.name === SHEET_REF_NAME ? '' : ' (' + escHtml(csvIndex.name) + ')');
           status.className = 'text-sm text-green-700';
           clearBtn.classList.remove('hidden');
         } else {
@@ -598,7 +657,7 @@
       }
 
       function sortLog() {
-        if (!sortState.col) return;
+        if (!sortState.col) { log.sort((a, b) => b.order - a.order); return; }
         const dir = sortState.dir === 'asc' ? 1 : -1;
         log.sort((a, b) => {
           const av = String(a[sortState.col] || '');
@@ -609,6 +668,7 @@
 
       function renderLog() {
         sortLog();
+        conflictIds = findConflicts();
         const tbody = $('logBody');
         tbody.innerHTML = '';
         if (log.length === 0) {
@@ -627,6 +687,8 @@
       function buildRowEl(row) {
         const tr = document.createElement('tr');
         tr.dataset.tag = row.tag;
+        tr.dataset.id = row.id;
+        if (conflictIds.has(row.id)) tr.classList.add('conflict');
         const barcodeHtml = row.barcode === 'NOT FOUND'
           ? '<span class="not-found">NOT FOUND</span>'
           : escHtml(row.barcode);
@@ -653,7 +715,7 @@
         cell.addEventListener('focus', () => {
           cell.dataset.original = (cell.innerText || '').trim();
         });
-        cell.addEventListener('blur', () => commitEdit(cell, field, row));
+        cell.addEventListener('blur', () => { commitEdit(cell, field, row); flushDeferredServer(); });
         cell.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') { e.preventDefault(); cell.blur(); }
           if (e.key === 'Escape') { e.preventDefault(); cell.innerText = cell.dataset.original || ''; cell.blur(); }
@@ -692,6 +754,7 @@
         }
         rebuildSets();
         saveLog();
+        persistRow(row);
         refreshPreview();
         if (field === 'tag') renderPins();
       }
@@ -745,18 +808,9 @@
             else tbody.insertBefore(tr, target.nextSibling);
           }
           tr.classList.remove('dragging');
-          if (moved) {
-            const order = Array.from(tbody.children)
-              .map(r => r.dataset.tag)
-              .filter(Boolean);
-            const map = new Map(log.map(r => [r.tag, r]));
-            const reordered = [];
-            for (const t of order) { const r = map.get(t); if (r) reordered.push(r); }
-            if (reordered.length === log.length) log = reordered;
-            if (sortState.col) { sortState = { col: null, dir: 'asc' }; saveSort(); renderSortArrows(); }
-            saveLog();
-          }
+          if (moved) applyDragOrder(Array.from(tbody.children).map(r => r.dataset.id).filter(Boolean), tr.dataset.id);
           dragCtx = null;
+          flushDeferredServer();
         };
 
         document.addEventListener('pointermove', onMove, { passive: false });
@@ -786,12 +840,64 @@
       }
 
       function commitDelete(tr, row) {
-        const i = log.findIndex(r => r.tag === row.tag);
+        const i = log.findIndex(r => r.id === row.id);
         if (i >= 0) log.splice(i, 1);
-        if (placingRow === row) endPlacement();
+        if (placingRow && placingRow.id === row.id) endPlacement();
+        persistDelete(row);
         rebuildSets();
         tr.classList.add('row-deleted');
         setTimeout(() => { saveLog(); renderLog(); }, 240);
+      }
+
+      // After a drag, give the moved row an order between its new neighbours
+      // (one row changes, one sync op). If the list was column-sorted, or the
+      // neighbours leave no room, renumber everything in the displayed order.
+      function applyDragOrder(ids, movedId) {
+        const byId = new Map(log.map(r => [r.id, r]));
+        const moved = byId.get(movedId);
+        if (!moved) return;
+        const idx = ids.indexOf(movedId);
+        const prev = byId.get(ids[idx - 1]);
+        const next = byId.get(ids[idx + 1]);
+        const changed = [];
+        if (!sortState.col && (prev || next) && (!prev || !next || prev.order - next.order > 0.01)) {
+          moved.order = !prev ? next.order + 1 : !next ? prev.order - 1 : (prev.order + next.order) / 2;
+          changed.push(moved);
+        } else {
+          const n = ids.length;
+          ids.forEach((id, i) => {
+            const r = byId.get(id);
+            if (r && r.order !== n - i) { r.order = n - i; changed.push(r); }
+          });
+        }
+        if (sortState.col) { sortState = { col: null, dir: 'asc' }; saveSort(); renderSortArrows(); }
+        sortLog();
+        saveLog();
+        changed.forEach(persistRow);
+      }
+
+      // Rows sharing a Tag, QR or Barcode. Possible when two phones scan while
+      // offline (or between syncs); flagged rather than auto-renamed because
+      // tags may already be written on physical stickers.
+      function findConflicts() {
+        const groups = new Map();
+        const add = (key, id) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(id); };
+        for (const r of log) {
+          if (r.tag) add('t:' + r.tag, r.id);
+          if (r.qr && r.qr !== 'NOT FOUND') add('q:' + normalizeInstall(r.qr), r.id);
+          if (r.barcode && r.barcode !== 'NOT FOUND') add('b:' + r.barcode, r.id);
+        }
+        const ids = new Set();
+        const labels = [];
+        for (const [key, list] of groups) {
+          if (list.length < 2) continue;
+          list.forEach(id => ids.add(id));
+          labels.push(key.slice(2) + ' used on ' + list.length + ' rows');
+        }
+        const conflictKey = labels.sort().join('|');
+        if (conflictKey && conflictKey !== lastConflictKey) toast('Conflict: ' + labels.slice(0, 3).join(', ') + (labels.length > 3 ? '…' : ''), 'orange', 9000);
+        lastConflictKey = conflictKey;
+        return ids;
       }
 
       function acceptScan(rawValue, source, tagOverride) {
@@ -839,8 +945,10 @@
           barcode = value;
           qr = csvIndex.byBarcode.get(value) || 'NOT FOUND';
         }
-        const row = { time: nowHHMMSS(), tag: tag, qr: qr, barcode: barcode };
+        const top = log.reduce((m, r) => Math.max(m, r.order), 0);
+        const row = { id: newRowId(), order: Math.max(Date.now(), top + 1), time: nowHHMMSS(), tag: tag, qr: qr, barcode: barcode };
         log.unshift(row);
+        persistRow(row);
         if (qr !== 'NOT FOUND') scannedSet.add(normalizeInstall(qr));
         if (barcode !== 'NOT FOUND') mappedBarcodeSet.add(barcode);
         tagSet.add(tag);
@@ -885,7 +993,13 @@
       const idbDelete = (id) => idbTx('readwrite', s => s.delete(id));
 
       function activePlan() { return plans.find(p => p.id === activePlanId) || null; }
-      function planName(id) { const p = plans.find(p => p.id === id); return p ? p.name : ''; }
+      // Rows reference plans by *name* (what syncs between phones); each phone
+      // holds its own images, and pins show wherever a plan of that name is loaded.
+      function planByName(name) {
+        const n = String(name || '').toLowerCase();
+        return n ? plans.find(p => p.name.toLowerCase() === n) || null : null;
+      }
+      function onPlan(row, plan) { return !!plan && isPlaced(row) && String(row.plan).toLowerCase() === plan.name.toLowerCase(); }
       function isPlaced(row) { return !!row.plan && typeof row.x === 'number' && typeof row.y === 'number'; }
       function clamp01(v) { return Math.max(0, Math.min(1, v)); }
       function round5(v) { return Math.round(v * 1e5) / 1e5; }
@@ -946,6 +1060,14 @@
         catch (_) { plans = []; toast('Could not open plan storage', 'red'); }
         plans.sort((a, b) => a.created - b.created);
         if (!activePlan()) activePlanId = plans.length ? plans[0].id : null;
+        // Early V5 builds stored the plan id on rows; switch them to the name.
+        const byId = new Map(plans.map(p => [p.id, p]));
+        let migrated = 0;
+        for (const r of log) {
+          const p = r.plan && byId.get(r.plan);
+          if (p) { r.plan = p.name; migrated++; persistRow(r); }
+        }
+        if (migrated) saveLog();
         renderPlanUI(true);
       }
 
@@ -1009,16 +1131,21 @@
       function pinTransform() { return 'translate(-50%,-50%) scale(' + (1 / view.s) + ')'; }
 
       function renderPins() {
-        let unplaced = 0;
-        for (const r of log) if (!isPlaced(r)) unplaced++;
-        $('planUnplaced').textContent = !log.length ? '' : (unplaced ? unplaced + ' unplaced' : 'All placed');
+        let unplaced = 0, elsewhere = 0;
+        for (const r of log) {
+          if (!isPlaced(r)) unplaced++;
+          else if (!planByName(r.plan)) elsewhere++;
+        }
+        $('planUnplaced').textContent = !log.length ? '' :
+          (unplaced ? unplaced + ' unplaced' : 'All placed') +
+          (elsewhere ? ' · ' + elsewhere + ' on plans not on this phone' : '');
         const host = $('planPins');
         host.innerHTML = '';
         const p = activePlan();
         if (!p) return;
         const t = pinTransform();
         for (const r of log) {
-          if (r.plan !== p.id || !isPlaced(r)) continue;
+          if (!onPlan(r, p)) continue;
           const el = document.createElement('div');
           el.className = 'pin' + (r.tag === selectedTag ? ' selected' : '');
           el.style.left = (r.x * 100) + '%';
@@ -1104,10 +1231,11 @@
 
       function finishPlacement(x, y) {
         const row = placingRow;
-        row.plan = activePlanId;
+        row.plan = activePlan().name;
         row.x = round5(x);
         row.y = round5(y);
         saveLog();
+        persistRow(row);
         endPlacement();
         renderLog();
         if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) {} }
@@ -1115,7 +1243,8 @@
 
       function onPlaceClick(row) {
         if (!plans.length) { toast('Add a site plan first', 'orange'); return; }
-        if (isPlaced(row) && row.plan !== activePlanId && plans.some(p => p.id === row.plan)) setActivePlan(row.plan);
+        const own = isPlaced(row) ? planByName(row.plan) : null;
+        if (own && own.id !== activePlanId) setActivePlan(own.id);
         selectTag(row.tag, false);
         startPlacement(row, false);
       }
@@ -1219,7 +1348,7 @@
           ctx.lineJoin = 'round';
           let n = 0;
           for (const row of log) {
-            if (row.plan !== p.id || !isPlaced(row)) continue;
+            if (!onPlan(row, p)) continue;
             const x = row.x * p.w, y = row.y * p.h;
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -1261,15 +1390,12 @@
         try { await idbDelete(p.id); }
         catch (_) { toast('Could not delete plan', 'red'); return; }
         plans = plans.filter(x => x.id !== p.id);
-        let unplaced = 0;
-        for (const r of log) {
-          if (r.plan === p.id) { delete r.plan; delete r.x; delete r.y; unplaced++; }
-        }
-        if (unplaced) saveLog();
+        // Positions are kept (they may belong to other phones too); they show
+        // again if a plan with the same name is added back.
         if (placingRow) endPlacement();
         setActivePlan(plans.length ? plans[0].id : null);
         renderLog();
-        toast('Plan deleted' + (unplaced ? ' — ' + unplaced + ' row' + (unplaced === 1 ? '' : 's') + ' unplaced' : ''), 'orange');
+        toast('Plan deleted from this phone', 'orange');
       }
 
       function openRenamePlanModal() {
@@ -1294,8 +1420,14 @@
         p.name = name;
         try { await idbPut(p); }
         catch (_) { p.name = old; toast('Could not rename plan', 'red'); return; }
+        let moved = 0;
+        for (const r of log) {
+          if (isPlaced(r) && String(r.plan).toLowerCase() === old.toLowerCase()) { r.plan = name; persistRow(r); moved++; }
+        }
+        if (moved) saveLog();
         closeRenamePlanModal();
         renderPlanUI(false);
+        renderLog();
       }
 
       // ---------- Log re-import ----------
@@ -1309,7 +1441,6 @@
         });
         const headers = (result.meta && result.meta.fields) ? result.meta.fields : [];
         if (!headers.includes('tag')) throw new Error('CSV must contain a "Tag" column');
-        const planIds = new Map(plans.map(p => [p.name.toLowerCase(), p.id]));
         const tags = new Set(), qrs = new Set(), bars = new Set(), missing = new Set();
         const rows = [];
         let skipped = 0;
@@ -1325,16 +1456,20 @@
           tags.add(tag);
           if (nqr) qrs.add(nqr);
           if (barcode !== 'NOT FOUND') bars.add(barcode);
-          const row = { time: '', tag: tag, qr: qr, barcode: barcode };
+          const row = { id: newRowId() + rows.length.toString(36), order: 0, time: '', tag: tag, qr: qr, barcode: barcode };
           const pname = String(r.plan || '').trim();
           const x = parseFloat(r.x), y = parseFloat(r.y);
           if (pname && isFinite(x) && isFinite(y)) {
-            const id = planIds.get(pname.toLowerCase());
-            if (id) { row.plan = id; row.x = clamp01(x / 100); row.y = clamp01(y / 100); }
-            else missing.add(pname);
+            const p = planByName(pname);
+            row.plan = p ? p.name : pname;
+            row.x = clamp01(x / 100);
+            row.y = clamp01(y / 100);
+            if (!p) missing.add(pname);
           }
           rows.push(row);
         }
+        const base = Date.now();
+        rows.forEach((row, i) => { row.order = base - i; });  // keep the file's order (newest first)
         return { rows, skipped, missing: Array.from(missing) };
       }
 
@@ -1349,13 +1484,203 @@
       function applyImport(imp) {
         if (placingRow) endPlacement();
         selectedTag = null;
+        log.forEach(persistDelete);
         log = imp.rows;
+        log.forEach(persistRow);
         rebuildSets();
         saveLog();
         renderLog();
         toast('Imported ' + log.length + ' row' + (log.length === 1 ? '' : 's'), 'green');
         if (imp.skipped) toast(imp.skipped + ' duplicate or blank row' + (imp.skipped === 1 ? '' : 's') + ' skipped', 'orange', 9000);
-        if (imp.missing.length) toast('Plan not loaded: ' + imp.missing.join(', ') + ' — those rows are unplaced', 'orange', 9000);
+        if (imp.missing.length) toast('Not on this phone: plan ' + imp.missing.join(', ') + ' — add it to see those pins', 'orange', 9000);
+      }
+
+      // ---------- Google Sheet sync ----------
+      const SHEET_REF_NAME = 'Google Sheet';
+      const SYNC_TIMEOUT_MS = 25000;
+      const SYNC_PUSH_DELAY_MS = 800;
+      const SYNC_POLL_MS = 30000;
+
+      function saveOutbox() { try { localStorage.setItem(STORAGE_OUTBOX, JSON.stringify(outbox)); } catch (_) {} }
+
+      function rowBody(row) {
+        const b = { id: row.id, order: row.order, time: row.time || '', tag: row.tag, qr: row.qr, barcode: row.barcode, updated: new Date().toISOString() };
+        if (isPlaced(row)) { b.plan = row.plan; b.x = row.x; b.y = row.y; }
+        return b;
+      }
+      // Only queued while connected: connecting uploads the whole log anyway.
+      function queueWrite(path, body) {
+        if (syncMode !== 'sheet') return;
+        outbox[path] = body;
+        saveOutbox();
+        updateSyncStatus();
+        clearTimeout(pushT);
+        pushT = setTimeout(sync, SYNC_PUSH_DELAY_MS);
+      }
+      function persistRow(row) { queueWrite('rows/' + row.id, rowBody(row)); }
+      function persistDelete(row) { queueWrite('rows/' + row.id, null); }
+      function pendingCount() { return Object.keys(outbox).length; }
+
+      async function sync() {
+        if (syncMode !== 'sheet') return;
+        if (syncBusy) { syncAgain = true; return; }
+        syncBusy = true;
+        updateSyncStatus();
+        const sent = {};
+        for (const [p, b] of Object.entries(outbox)) sent[p] = JSON.stringify(b);
+        const ops = Object.keys(sent).map(p => ({ path: p, body: outbox[p] }));
+        const ctl = new AbortController();
+        const to = setTimeout(() => ctl.abort(), SYNC_TIMEOUT_MS);
+        try {
+          const url = syncCfg.url;
+          const res = ops.length
+            // text/plain body: a "simple" request, so no CORS preflight (Apps Script can't answer one).
+            ? await fetch(url, { method: 'POST', body: JSON.stringify({ token: syncCfg.token, ops: ops, refHash: refHash }), signal: ctl.signal })
+            : await fetch(url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(syncCfg.token) +
+                '&refHash=' + encodeURIComponent(refHash), { signal: ctl.signal });
+          const data = await res.json();
+          if (!data.ok) {
+            syncErr = data.error === 'Wrong sync key'
+              ? "Sync key doesn't match the Sheet. Check it under Google Sheet sync."
+              : 'Sheet error: ' + data.error;
+            syncConnected = false;
+          } else {
+            // Drop only what was sent and hasn't changed since.
+            for (const p in sent) if (JSON.stringify(outbox[p]) === sent[p]) delete outbox[p];
+            saveOutbox();
+            syncOffline = false; syncErr = ''; syncConnected = true; lastSync = Date.now();
+            applyServer(data);
+          }
+        } catch (e) {
+          if (e && e.name === 'SyntaxError') syncErr = "That URL didn't answer like the Scanner script. Check it under Google Sheet sync.";
+          else if (navigator.onLine && e && e.name !== 'AbortError') syncErr = "Can't reach the Sheet script. Check the deployment is set to Who has access: Anyone, and the URL ends in /exec.";
+          else syncOffline = true;
+          scheduleRetry();
+        }
+        clearTimeout(to);
+        syncBusy = false;
+        updateSyncStatus();
+        renderSync();
+        if (syncAgain) { syncAgain = false; sync(); }
+      }
+
+      function scheduleRetry() {
+        clearTimeout(retryT);
+        retryT = setTimeout(() => { if (syncMode === 'sheet') sync(); }, 10000 + Math.random() * 5000);
+      }
+
+      function serverRow(d) {
+        const r = {
+          id: String(d.id || ''), order: Number(d.order) || 0, time: String(d.time || ''),
+          tag: String(d.tag || '').trim(), qr: String(d.qr || '').trim() || 'NOT FOUND',
+          barcode: String(d.barcode || '').trim() || 'NOT FOUND',
+        };
+        const x = Number(d.x), y = Number(d.y);
+        if (d.plan && d.x !== '' && d.y !== '' && isFinite(x) && isFinite(y)) { r.plan = String(d.plan); r.x = clamp01(x); r.y = clamp01(y); }
+        return r;
+      }
+
+      function busyEditing() {
+        const a = document.activeElement;
+        return !!dragCtx || !!(a && a.classList && a.classList.contains('cell-edit'));
+      }
+      function flushDeferredServer() {
+        if (!deferredServer || busyEditing()) return;
+        const d = deferredServer;
+        deferredServer = null;
+        applyServer(d);
+      }
+
+      // The Sheet is the shared copy; unsent changes on this phone are laid on top.
+      function applyServer(data) {
+        if (data.reference && !('reference' in outbox)) applySheetReference(data.reference, data.refHash);
+        if (busyEditing()) { deferredServer = data; return; }
+        const byId = new Map();
+        for (const d of (data.rows || [])) { const r = serverRow(d); if (r.id && r.tag) byId.set(r.id, r); }
+        for (const [p, body] of Object.entries(outbox)) {
+          if (!p.startsWith('rows/')) continue;
+          const id = p.slice(5);
+          if (body === null) byId.delete(id); else byId.set(id, serverRow(body));
+        }
+        log = Array.from(byId.values());
+        if (placingRow) {
+          const r = byId.get(placingRow.id);
+          if (r) placingRow = r; else endPlacement();
+        }
+        rebuildSets();
+        saveLog();
+        renderLog();
+      }
+
+      function applySheetReference(pairs, hash) {
+        if (Array.isArray(pairs) && pairs.length) {
+          const text = Papa.unparse({ fields: ['Install No.', 'Barcode'], data: pairs.map(p => [String(p[0] || ''), String(p[1] || '')]) });
+          try { ingestCsvText(text, SHEET_REF_NAME, true); renderCsvStatus(); }
+          catch (err) { toast('Reference tab error: ' + (err.message || err), 'red'); }
+        }
+        refHash = String(hash || '');
+        localStorage.setItem(STORAGE_REF_HASH, refHash);
+      }
+
+      function updateSyncStatus() {
+        const el = $('syncStatus');
+        const n = pendingCount();
+        const ch = n + ' change' + (n === 1 ? '' : 's');
+        let text = '', cls = 'text-gray-500';
+        if (syncMode !== 'sheet') text = '';
+        else if (syncErr) { text = syncErr + (n ? ' · ' + ch + ' kept on this phone' : ''); cls = 'text-red-700'; }
+        else if (!n) {
+          text = syncConnected && !syncOffline ? 'Synced with Google Sheet'
+            : syncOffline ? 'No signal: showing the copy saved on this phone' : 'Connecting…';
+          if (syncConnected && !syncOffline) cls = 'text-green-700';
+        } else if (syncOffline) { text = 'No signal: ' + ch + ' saved on this phone, will sync automatically'; cls = 'text-yellow-700'; }
+        else text = 'Syncing ' + ch + '…';
+        el.textContent = text;
+        el.className = 'text-xs ' + cls;
+        el.classList.toggle('hidden', !text);
+      }
+
+      function renderSync() {
+        const n = pendingCount();
+        // Don't overwrite the fields while someone is typing in them.
+        if (!$('syncForm').contains(document.activeElement)) {
+          $('syncUrl').value = syncCfg.url;
+          $('syncKey').value = syncCfg.token;
+        }
+        $('syncState').textContent = syncMode !== 'sheet' ? 'Not connected. Scans are saved on this phone only.'
+          : syncConnected ? 'Connected' + (lastSync ? ' · last synced ' + new Date(lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '') + (n ? ' · ' + n + ' waiting' : '')
+          : syncErr || (syncOffline ? 'No signal. Will connect when you are back online.' : syncBusy ? 'Connecting…' : 'Not connected yet. Tap Sync now.');
+        $('btnSyncNow').classList.toggle('hidden', syncMode !== 'sheet');
+        $('btnSyncOff').classList.toggle('hidden', syncMode !== 'sheet');
+      }
+
+      function connectSync(e) {
+        e.preventDefault();
+        const url = $('syncUrl').value.trim();
+        const token = $('syncKey').value.trim();
+        if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) {
+          $('syncState').textContent = 'Paste the Web app URL from Apps Script. It starts with https://script.google.com/';
+          return;
+        }
+        if (!token) { $('syncState').textContent = 'Enter the sync key you set in the script.'; return; }
+        const sameSheet = syncMode === 'sheet' && syncCfg.url === url;
+        syncCfg = { url: url, token: token };
+        try { localStorage.setItem(STORAGE_SYNC, JSON.stringify(syncCfg)); } catch (_) {}
+        syncMode = 'sheet'; syncConnected = false; syncErr = '';
+        // First connect (or a different Sheet): send everything already on this phone.
+        if (!sameSheet) log.forEach(persistRow);
+        $('syncState').textContent = 'Testing…';
+        sync();
+      }
+
+      function disconnectSync() {
+        syncCfg = { url: '', token: '' };
+        try { localStorage.removeItem(STORAGE_SYNC); } catch (_) {}
+        outbox = {}; saveOutbox();
+        syncMode = 'local'; syncConnected = false; syncErr = '';
+        clearTimeout(pushT); clearTimeout(retryT);
+        updateSyncStatus();
+        renderSync();
       }
 
       function setStartButtonState(running) {
@@ -1452,7 +1777,7 @@
       function buildCsvText(rows) {
         const lines = ['Tag,QR,Barcode,Plan,X,Y'];
         for (const r of rows) {
-          const pname = isPlaced(r) ? planName(r.plan) : '';
+          const pname = isPlaced(r) ? String(r.plan) : '';
           lines.push([
             r.tag, r.qr, r.barcode, pname,
             pname ? (r.x * 100).toFixed(2) : '',
@@ -1505,6 +1830,7 @@
       function doClearAll() {
         if (placingRow) endPlacement();
         selectedTag = null;
+        log.forEach(persistDelete);
         log = [];
         scannedSet.clear();
         tagSet.clear();
@@ -1582,9 +1908,14 @@
           const reader = new FileReader();
           reader.onload = () => {
             try {
-              ingestCsvText(String(reader.result || ''), file.name, true);
+              const pairs = ingestCsvText(String(reader.result || ''), file.name, true);
               renderCsvStatus();
-              toast('Loaded ' + csvIndex.count + ' records from ' + file.name, 'green');
+              if (syncMode === 'sheet') {
+                queueWrite('reference', pairs);
+                toast('Loaded ' + csvIndex.count + ' records — sending to the Sheet Reference tab', 'green');
+              } else {
+                toast('Loaded ' + csvIndex.count + ' records from ' + file.name, 'green');
+              }
             } catch (err) {
               toast('CSV error: ' + (err.message || err), 'red');
             }
@@ -1698,7 +2029,16 @@
           if (document.visibilityState === 'hidden' && scannerRunning) {
             stopScanner();
           }
+          if (!document.hidden) sync();
         });
+
+        // Google Sheet sync
+        $('syncForm').addEventListener('submit', connectSync);
+        $('btnSyncNow').addEventListener('click', () => sync());
+        $('btnSyncOff').addEventListener('click', disconnectSync);
+        window.addEventListener('online', () => { syncOffline = false; sync(); updateSyncStatus(); });
+        window.addEventListener('offline', () => { syncOffline = true; updateSyncStatus(); });
+        setInterval(() => { if (!document.hidden && !syncBusy && syncMode === 'sheet') sync(); }, SYNC_POLL_MS);
       }
 
       loadState();
@@ -1707,7 +2047,9 @@
       renderCsvStatus();
       renderModeUI();
       renderLog();
-      loadPlans();
+      updateSyncStatus();
+      renderSync();
+      loadPlans().then(() => sync());
     })();
   </script>
   <script>

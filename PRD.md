@@ -99,7 +99,7 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - Modern browsers (Chrome/Edge): native Save dialog via File System Access API (`showSaveFilePicker`)
 - Fallback: standard anchor download (Firefox/Safari/mobile)
 - CSV format: quoted fields, comma-separated, header row (`Tag,QR,Barcode,Plan,X,Y`). Plan is the plan name; X/Y are percentages (2 decimals) of the image width/height; blank for unplaced rows
-- **Import Log** button: loads an exported CSV (V5, or V4.5 without plan columns) and **replaces** the current log after a confirmation modal (skipped when the log is empty). Headers are case-insensitive/BOM-tolerant; only `Tag` is required. Rows with a blank or duplicate Tag, or a duplicate QR/Barcode, are skipped (orange toast with count). Plan names are matched case-insensitively to loaded plans; rows on an unknown plan import as unplaced (orange toast lists the names). Imported rows have a blank `time`
+- **Import Log** button: loads an exported CSV (V5, or V4.5 without plan columns) and **replaces** the current log after a confirmation modal (skipped when the log is empty). Headers are case-insensitive/BOM-tolerant; only `Tag` is required. Rows with a blank or duplicate Tag, or a duplicate QR/Barcode, are skipped (orange toast with count). Plan names and positions are imported as-is; if a plan of that name isn't loaded on this phone, an orange toast lists it (pins appear once it is added). Imported rows have a blank `time`. When syncing, the import replaces the shared log on the Sheet too
 
 ### 6. Data Persistence
 
@@ -110,6 +110,9 @@ Load CSV database → Configure ID format → Start camera → Scan item
 | `qrtag_csv_name` | Filename of loaded CSV |
 | `qrtag_active_plan` | Id of the plan shown in the viewer |
 | `qrtag_place_after_scan` | `'1'`/`'0'` — Place-after-scan toggle (default on) |
+| `qrtag_sync` | `{ url, token }` — Google Sheet sync settings (§10) |
+| `qrtag_outbox` | Changes not yet confirmed by the Sheet, keyed by path (§10) |
+| `qrtag_ref_hash` | Hash of the Sheet's Reference tab last applied (§10) |
 
 Plan images are stored in **IndexedDB** (database `qrtag`, store `plans`: `{ id, name, blob, w, h, created }`) since they exceed localStorage limits. `navigator.storage.persist()` is requested when the first plan is added.
 
@@ -139,13 +142,29 @@ Plan images are stored in **IndexedDB** (database `qrtag`, store `plans`: `{ id,
 ### 9. Site Plans (Map)
 
 - **Add Plan** accepts one or more PNG/JPG images (file picker, `multiple`). Images larger than 4096 px on the longest side are downscaled on import. The plan name defaults to the filename (without extension) and is made unique (`Name (2)`)
-- A **plan picker** (dropdown) switches the active plan; **Rename** (modal, names unique case-insensitively) and **Delete** (confirmation modal) act on the active plan. Deleting a plan keeps its rows but unplaces them
+- A **plan picker** (dropdown) switches the active plan; **Rename** (modal, names unique case-insensitively) and **Delete** (confirmation modal) act on the active plan. Renaming a plan renames the Plan on every row placed on it. Deleting a plan removes only the image from this phone: positions are kept (they're shared with other phones) and show again if a plan with the same name is added; the counter reports `N on plans not on this phone`
 - **Viewer:** pan by dragging, pinch-zoom on touch, wheel-zoom on desktop, **Fit** button. Pins are red dots with the Tag label, constant on-screen size at any zoom
 - **Place after scan** (checkbox, default on): when a scan or manual entry is accepted and a plan is loaded, a yellow banner asks to *Tap the plan to place <Tag>*; the viewer is outlined and scrolled into view, the camera is **paused** (html5-qrcode `pause`) and the Code 39 buffer reset. Tapping inside the image places the pin; **Skip** leaves the row unplaced. Either way the camera resumes and the page scrolls back to the scanner
 - A tap is a single-pointer press that moved < 8 px; a tap outside the image while placing is rejected (orange toast)
 - Outside placement, tapping a pin highlights it and scrolls/flashes its log row
 - An `N unplaced` / `All placed` counter sits next to the toggle
 - **Download PNG** renders the active plan at full stored resolution with pins and Tag labels drawn on, saved as `plan_<name>_YYYY-MM-DD.png` (same save-dialog/fallback mechanism as §5)
+
+### 10. Google Sheet sync (optional)
+
+Ported from the Device Tracker app. Backend: `apps-script/Code.gs`, deployed by the user as an Apps Script Web app (Execute as: Me, Who has access: Anyone) bound to their Google Sheet; a `TOKEN` script property is the shared **sync key**. Setup steps are in `README.md`.
+
+- **Settings section** "Google Sheet sync": Web app URL (must start `https://script.google.com/` or `script.googleusercontent.com`), sync key, **Save and connect**, **Sync now**, **Disconnect this phone**
+- **Shared log:** all phones connected to the same Sheet share one scan log. Duplicate checks and next-ID generation cover every row the phone has received
+- **Offline-first:** every change is applied locally, then queued in an **outbox** (`rows/<id>` → row or `null` for delete; `reference` → pairs). The outbox is pushed 800 ms after a change; an entry is dropped only once the Sheet confirms it and it hasn't changed since. Failed syncs retry after 10–15 s; the app also syncs on `online`, when brought back to the foreground, and every 30 s while visible
+- **Transport:** POST `{token, ops, refHash}` as `text/plain` (no CORS preflight) when there are changes, else GET `?token=&refHash=`. Every response carries the Sheet's full Scan Log; unsent local changes are laid on top. A pull is held back while a log cell is being edited or a row dragged, and applied afterwards
+- **Connecting** uploads every row already on the phone (also when switching to a different Sheet). Disconnecting discards unsent changes for the Sheet (the rows stay on the phone)
+- **Edits that sync:** scan, cell edit, placement, drag-reorder (only the moved row's `order` changes unless the list was column-sorted), delete, Clear History (deletes on the Sheet too; copies go to the **Deleted** tab), Import Log, plan rename
+- **Conflicts:** rows sharing a Tag, QR or Barcode (possible when phones scan between syncs) are highlighted red with one orange toast; they are never auto-renamed. Users are advised to give each phone its own Prefix or Start # range
+- **Reference tab:** the Sheet's Reference tab (headers matched loosely: `Install No.`/`Install No`/`Install Number`, `Barcode`) replaces the reference CSV on every phone. It's sent only when its MD5 hash differs from the phone's. Loading a CSV while connected replaces the Reference tab. Status reads `From Google Sheet: N records`
+- **Status line** under the header: `Synced with Google Sheet`, `Syncing N changes…`, `No signal: N changes saved on this phone, will sync automatically`, or the error (wrong key, unreachable script, not this script)
+- **Sheet tabs** (created on first use, all cells plain text so `00123` and `14:32:01` are kept as typed): **Scan Log** (`Tag, QR (Install No), Barcode, Plan, X %, Y %, Time, Updated, Row ID, Order`, newest first), **Reference**, **Deleted**. Values starting `= + - @` are stored with a leading `'` and unescaped on read
+- **CSP / service worker:** `connect-src` allows `https://script.google.com https://script.googleusercontent.com`; `sw.js` never intercepts those hosts
 
 ---
 
@@ -187,11 +206,13 @@ Most toasts auto-dismiss after 3 seconds; warn-and-reject (orange) toasts persis
 ```json
 // Log row (stored in localStorage array)
 {
+  "id": "rm4x2k9q3ab",   // stable row id (tags are editable); used for sync
+  "order": 1733412345678, // display order, newest (highest) first
   "time": "14:32:01",
   "tag": "RS001",
   "qr": "12345",
   "barcode": "ABC-789",
-  "plan": "p1a2b3c",   // optional — plan id; absent when unplaced
+  "plan": "Ground",    // optional — plan *name*; absent when unplaced
   "x": 0.41235,        // optional — 0–1 fraction of image width
   "y": 0.70412         // optional — 0–1 fraction of image height
 }
@@ -246,7 +267,8 @@ No open issues. All six issues from the V2 code review were resolved in the V3 i
 
 ## Out of Scope
 
-- No backend, database, or user accounts
-- No multi-user collaboration
+- No backend server or user accounts (the optional Google Sheet sync is the user's own Apps Script)
+- No real-time collaboration (phones sync every 30 s; see §10)
+- No sharing of plan images between phones (only plan names and positions sync)
 - No native mobile app
 - No barcode printing or label generation
