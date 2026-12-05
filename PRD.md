@@ -1,12 +1,12 @@
-# Product Requirements Document: Scanner & ID Gen V4.5
+# Product Requirements Document: Scanner & ID Gen V5
 
 ## Overview
 
-**Scanner & ID Gen** is a browser-based, zero-backend inventory scanning and sequential tagging application. It enables technicians or warehouse staff to scan physical items via a device camera, auto-assign sequential ID tags, look up items in a reference CSV database, and export a complete scan log as CSV. All data stays in the browser — no server, no login required.
+**Scanner & ID Gen** is a browser-based, zero-backend inventory scanning and sequential tagging application. It enables technicians or warehouse staff to scan physical items via a device camera, auto-assign sequential ID tags, look up items in a reference CSV database, place each item on a floor/site-plan image, and export a complete scan log as CSV (plus annotated plan images). All data stays in the browser — no server, no login required.
 
 **Platform:** Single-page application (HTML + vanilla JS + Tailwind CSS)  
 **Deployment:** GitHub Pages (static hosting)  
-**Source file:** `index.html` (monolithic SPA, ~1,950 lines)
+**Source file:** `index.html` (monolithic SPA, ~1,700 lines)
 
 ---
 
@@ -30,7 +30,7 @@ Field technicians need to rapidly tag physical assets (e.g., equipment with inst
 ```
 Load CSV database → Configure ID format → Start camera → Scan item
 → Auto-generate Tag ID → Look up barcode in CSV → Log row added
-→ Repeat → Review / reorder log → Export CSV
+→ Tap site plan to place item (optional) → Repeat → Review / reorder log → Export CSV
 ```
 
 ---
@@ -76,7 +76,9 @@ Load CSV database → Configure ID format → Start camera → Scan item
 
 ### 4. Activity Log (Scan Results Table)
 
-**Columns:** Tag (ID) · QR (Install No) · Mapped Barcode · Delete
+**Columns:** Tag (ID) · QR (Install No) · Mapped Barcode · 📍 Place · Delete
+
+- 📍 button (dimmed when unplaced) starts placement for that row on the plan, to place or move it (see §9)
 
 - Rows prepended (newest first)
 - All data cells are **inline-editable** (`contenteditable`)
@@ -96,7 +98,8 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - Default filename: `scan_log_YYYY-MM-DD.csv`
 - Modern browsers (Chrome/Edge): native Save dialog via File System Access API (`showSaveFilePicker`)
 - Fallback: standard anchor download (Firefox/Safari/mobile)
-- CSV format: quoted fields, comma-separated, header row (`Tag,QR,Barcode`)
+- CSV format: quoted fields, comma-separated, header row (`Tag,QR,Barcode,Plan,X,Y`). Plan is the plan name; X/Y are percentages (2 decimals) of the image width/height; blank for unplaced rows
+- **Import Log** button: loads an exported CSV (V5, or V4.5 without plan columns) and **replaces** the current log after a confirmation modal (skipped when the log is empty). Headers are case-insensitive/BOM-tolerant; only `Tag` is required. Rows with a blank or duplicate Tag, or a duplicate QR/Barcode, are skipped (orange toast with count). Plan names are matched case-insensitively to loaded plans; rows on an unknown plan import as unplaced (orange toast lists the names). Imported rows have a blank `time`
 
 ### 6. Data Persistence
 
@@ -105,6 +108,10 @@ Load CSV database → Configure ID format → Start camera → Scan item
 | `qrtag_log` | JSON array of scan log rows |
 | `qrtag_csv_text` | Raw CSV text of loaded database |
 | `qrtag_csv_name` | Filename of loaded CSV |
+| `qrtag_active_plan` | Id of the plan shown in the viewer |
+| `qrtag_place_after_scan` | `'1'`/`'0'` — Place-after-scan toggle (default on) |
+
+Plan images are stored in **IndexedDB** (database `qrtag`, store `plans`: `{ id, name, blob, w, h, created }`) since they exceed localStorage limits. `navigator.storage.persist()` is requested when the first plan is added.
 
 - Data restored automatically on page reload
 - Order of rows (including drag-and-drop sequence) preserved
@@ -113,7 +120,7 @@ Load CSV database → Configure ID format → Start camera → Scan item
 
 - Button with confirmation modal
 - Clears all log rows, in-memory tracking sets, and `localStorage` log entry
-- Preserves loaded CSV database and ID settings
+- Preserves loaded CSV database, ID settings and site plans
 
 ### 8. Offline Support (PWA)
 
@@ -127,7 +134,18 @@ Load CSV database → Configure ID format → Start camera → Scan item
   **vendored under `vendor/`** rather than loaded from a CDN, so the cache is
   same-origin and the install fails loudly rather than caching broken assets
 - Google Fonts remain on CDN; offline they degrade gracefully to system fonts
-- Cache is versioned (`scanner-id-v1`); bump the version to ship a shell update
+- Cache is versioned (`scanner-id-v5-1`; distinct from V4.5's names so both can be installed); bump the version to ship a shell update
+
+### 9. Site Plans (Map)
+
+- **Add Plan** accepts one or more PNG/JPG images (file picker, `multiple`). Images larger than 4096 px on the longest side are downscaled on import. The plan name defaults to the filename (without extension) and is made unique (`Name (2)`)
+- A **plan picker** (dropdown) switches the active plan; **Rename** (modal, names unique case-insensitively) and **Delete** (confirmation modal) act on the active plan. Deleting a plan keeps its rows but unplaces them
+- **Viewer:** pan by dragging, pinch-zoom on touch, wheel-zoom on desktop, **Fit** button. Pins are red dots with the Tag label, constant on-screen size at any zoom
+- **Place after scan** (checkbox, default on): when a scan or manual entry is accepted and a plan is loaded, a yellow banner asks to *Tap the plan to place <Tag>*; the viewer is outlined and scrolled into view, the camera is **paused** (html5-qrcode `pause`) and the Code 39 buffer reset. Tapping inside the image places the pin; **Skip** leaves the row unplaced. Either way the camera resumes and the page scrolls back to the scanner
+- A tap is a single-pointer press that moved < 8 px; a tap outside the image while placing is rejected (orange toast)
+- Outside placement, tapping a pin highlights it and scrolls/flashes its log row
+- An `N unplaced` / `All placed` counter sits next to the toggle
+- **Download PNG** renders the active plan at full stored resolution with pins and Tag labels drawn on, saved as `plan_<name>_YYYY-MM-DD.png` (same save-dialog/fallback mechanism as §5)
 
 ---
 
@@ -144,6 +162,9 @@ Load CSV database → Configure ID format → Start camera → Scan item
 | Start # | Integer ≥ 0 (numeric mode) or lowercase letters a–z (alpha mode) |
 | Min Digits | 1–10 (forced to 0 and disabled in alpha mode) |
 | CSV columns | Must contain `install no.` and `barcode` headers |
+| Plan name | 1–60 characters, unique (case-insensitive) |
+| Placement tap | Must fall inside the plan image |
+| Log import | Must contain a `tag` header; rows with blank/duplicate Tag or duplicate QR/Barcode skipped |
 
 ---
 
@@ -169,7 +190,10 @@ Most toasts auto-dismiss after 3 seconds; warn-and-reject (orange) toasts persis
   "time": "14:32:01",
   "tag": "RS001",
   "qr": "12345",
-  "barcode": "ABC-789"
+  "barcode": "ABC-789",
+  "plan": "p1a2b3c",   // optional — plan id; absent when unplaced
+  "x": 0.41235,        // optional — 0–1 fraction of image width
+  "y": 0.70412         // optional — 0–1 fraction of image height
 }
 ```
 

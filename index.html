@@ -17,7 +17,7 @@
     base-uri 'self';
   ">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Scanner &amp; ID Gen V4</title>
+  <title>Scanner &amp; ID Gen V5</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <meta name="theme-color" content="#2563eb">
   <link rel="apple-touch-icon" href="./icon-192.png">
@@ -42,12 +42,22 @@
     .dragging { opacity: 0.5; background: #eff6ff; }
     .drop-above { box-shadow: 0 -2px 0 0 #3b82f6 inset; }
     .drop-below { box-shadow: 0 2px 0 0 #3b82f6 inset; }
+    #planViewer { position: relative; overflow: hidden; height: 60vh; min-height: 260px; touch-action: none; background: #f3f4f6; border-radius: 0.5rem; user-select: none; -webkit-user-select: none; }
+    #planViewer.placing { outline: 3px solid #f59e0b; outline-offset: -3px; cursor: crosshair; }
+    #planStage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+    #planStage img { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
+    .pin { position: absolute; width: 14px; height: 14px; border-radius: 9999px; background: #dc2626; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+    .pin.selected { background: #f59e0b; }
+    .pin-label { position: absolute; left: 14px; top: -4px; white-space: nowrap; font: 600 11px 'JetBrains Mono', monospace; color: #111827; background: rgba(255,255,255,.85); padding: 0 3px; border-radius: 3px; pointer-events: none; }
+    .place-btn { padding: 0 6px; opacity: .35; filter: grayscale(1); }
+    .place-btn.placed { opacity: 1; filter: none; }
+    .row-flash { background: #fef3c7; transition: background .3s; }
   </style>
 </head>
 <body class="bg-gray-50 text-gray-900 min-h-screen">
   <div class="max-w-3xl mx-auto p-4 space-y-4">
     <header class="flex items-center justify-between">
-      <h1 class="text-xl font-bold">Scanner &amp; ID Gen <span class="text-gray-400 font-normal">V4.5</span></h1>
+      <h1 class="text-xl font-bold">Scanner &amp; ID Gen <span class="text-gray-400 font-normal">V5</span></h1>
     </header>
 
     <section class="bg-white rounded-lg shadow p-4 space-y-3">
@@ -75,6 +85,36 @@
       </div>
     </section>
 
+    <section id="planSection" class="bg-white rounded-lg shadow p-4 space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <h2 class="font-semibold">Site Plans</h2>
+        <div class="flex gap-2 flex-wrap">
+          <input id="planFile" type="file" accept="image/*" multiple class="hidden">
+          <button id="btnAddPlan" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm">Add Plan</button>
+          <button id="btnRenamePlan" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Rename</button>
+          <button id="btnDeletePlan" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Delete</button>
+          <button id="btnPlanPng" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm font-medium hidden">Download PNG</button>
+        </div>
+      </div>
+      <div class="flex items-center gap-3 flex-wrap">
+        <select id="planSelect" class="rounded border-gray-300 px-2 py-1 text-sm hidden"></select>
+        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none">
+          <input id="cfgPlaceAfterScan" type="checkbox" class="rounded">
+          <span>Place after scan</span>
+        </label>
+        <button id="btnPlanFit" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 hidden">Fit</button>
+        <span id="planUnplaced" class="text-xs text-gray-500"></span>
+      </div>
+      <div id="placeBanner" class="hidden flex items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
+        <span>Tap the plan to place <span id="placeTag" class="mono font-semibold"></span></span>
+        <button id="btnPlaceSkip" class="px-3 py-1 rounded bg-white hover:bg-gray-100 text-sm font-medium">Skip</button>
+      </div>
+      <div id="planViewer">
+        <div id="planEmpty" class="absolute inset-0 flex items-center justify-center text-sm text-gray-400 p-4 text-center">Add a plan image (PNG/JPG) to place scanned items.</div>
+        <div id="planStage" class="hidden"><img id="planImg" alt="Site plan"><div id="planPins"></div></div>
+      </div>
+    </section>
+
     <section class="bg-white rounded-lg shadow p-4 space-y-3">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-2">
@@ -82,6 +122,8 @@
           <span id="logCount" class="text-xs text-gray-500">0 rows</span>
         </div>
         <div class="flex gap-2">
+          <input id="importFile" type="file" accept=".csv,text/csv" class="hidden">
+          <button id="btnImport" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm">Import Log</button>
           <button id="btnDownload" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm font-medium">Download</button>
           <button id="btnClearAll" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm">Clear History</button>
         </div>
@@ -94,6 +136,7 @@
               <th class="py-2 pr-3 font-medium sort-h" data-col="tag">Tag <span class="sort-arrow"></span></th>
               <th class="py-2 pr-3 font-medium sort-h" data-col="qr">QR (Install No) <span class="sort-arrow"></span></th>
               <th class="py-2 pr-3 font-medium sort-h" data-col="barcode">Mapped Barcode <span class="sort-arrow"></span></th>
+              <th class="py-2 font-medium text-center w-8" title="Plan position">📍</th>
               <th class="py-2 font-medium text-right w-8">&times;</th>
             </tr>
           </thead>
@@ -162,6 +205,39 @@
     </div>
   </div>
 
+  <div id="deletePlanModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
+    <div class="bg-white rounded-lg shadow-lg max-w-md w-full p-4 space-y-3">
+      <h3 class="font-semibold">Delete plan <span id="deletePlanName" class="mono"></span>?</h3>
+      <p class="text-sm text-gray-600">The plan image will be removed. Scanned rows placed on it are kept but become unplaced.</p>
+      <div class="flex justify-end gap-2">
+        <button id="btnDeletePlanCancel" class="px-3 py-1 rounded text-sm bg-gray-200 hover:bg-gray-300">Cancel</button>
+        <button id="btnDeletePlanConfirm" class="px-3 py-1 rounded text-sm bg-red-600 hover:bg-red-700 text-white font-medium">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="renamePlanModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
+    <div class="bg-white rounded-lg shadow-lg max-w-md w-full p-4 space-y-3">
+      <h3 class="font-semibold">Rename plan</h3>
+      <input id="renamePlanInput" type="text" maxlength="60" class="w-full rounded border-gray-300 px-2 py-1">
+      <div class="flex justify-end gap-2">
+        <button id="btnRenamePlanCancel" class="px-3 py-1 rounded text-sm bg-gray-200 hover:bg-gray-300">Cancel</button>
+        <button id="btnRenamePlanConfirm" class="px-3 py-1 rounded text-sm bg-blue-600 hover:bg-blue-700 text-white font-medium">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="importModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
+    <div class="bg-white rounded-lg shadow-lg max-w-md w-full p-4 space-y-3">
+      <h3 class="font-semibold">Replace scan log?</h3>
+      <p id="importModalText" class="text-sm text-gray-600"></p>
+      <div class="flex justify-end gap-2">
+        <button id="btnImportCancel" class="px-3 py-1 rounded text-sm bg-gray-200 hover:bg-gray-300">Cancel</button>
+        <button id="btnImportConfirm" class="px-3 py-1 rounded text-sm bg-red-600 hover:bg-red-700 text-white font-medium">Replace</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toasts" class="fixed top-4 right-4 z-50 space-y-2"></div>
 
   <script src="./vendor/papaparse.min.js"></script>
@@ -174,6 +250,8 @@
       const STORAGE_CSV_TEXT = 'qrtag_csv_text';
       const STORAGE_CSV_NAME = 'qrtag_csv_name';
       const STORAGE_SORT = 'qrtag_sort';
+      const STORAGE_ACTIVE_PLAN = 'qrtag_active_plan';
+      const STORAGE_PLACE_AFTER_SCAN = 'qrtag_place_after_scan';
       const SCAN_COOLDOWN_MS = 1500;
       const DELETE_CONFIRM_MS = 3000;
       const REQUIRED_READS = 2;
@@ -197,6 +275,24 @@
       let scannerRunning = false;
       let scannerStarting = false;
       let lastScanAt = 0;
+      let scannerPaused = false;
+
+      // Site plans: images live in IndexedDB (too big for localStorage); rows
+      // reference a plan by id and store x/y as 0–1 fractions of the image.
+      const IDB_NAME = 'qrtag';
+      const IDB_STORE = 'plans';
+      const PLAN_MAX_SIDE = 4096;
+      const TAP_SLOP_PX = 8;
+      let plans = [];              // [{ id, name, blob, w, h, created }]
+      let activePlanId = null;
+      let planUrl = null;          // object URL of the active plan image
+      let placeAfterScan = true;
+      let placingRow = null;       // log row awaiting a tap on the plan
+      let returnToScanner = false;
+      let selectedTag = null;
+      let pendingImport = null;
+      const view = { s: 1, tx: 0, ty: 0 };
+
       function loadState() {
         try {
           const raw = localStorage.getItem(STORAGE_LOG);
@@ -210,6 +306,8 @@
           const raw = localStorage.getItem(STORAGE_SORT);
           if (raw) Object.assign(sortState, JSON.parse(raw) || {});
         } catch (_) {}
+        placeAfterScan = localStorage.getItem(STORAGE_PLACE_AFTER_SCAN) !== '0';
+        activePlanId = localStorage.getItem(STORAGE_ACTIVE_PLAN);
         const csvText = localStorage.getItem(STORAGE_CSV_TEXT);
         const csvName = localStorage.getItem(STORAGE_CSV_NAME);
         if (csvText) {
@@ -515,7 +613,7 @@
         tbody.innerHTML = '';
         if (log.length === 0) {
           const tr = document.createElement('tr');
-          tr.innerHTML = '<td colspan="5" class="py-3 text-center text-gray-400">No items scanned yet.</td>';
+          tr.innerHTML = '<td colspan="6" class="py-3 text-center text-gray-400">No items scanned yet.</td>';
           tbody.appendChild(tr);
         } else {
           for (const row of log) tbody.appendChild(buildRowEl(row));
@@ -523,6 +621,7 @@
         $('logCount').textContent = log.length + (log.length === 1 ? ' row' : ' rows');
         renderSortArrows();
         refreshPreview();
+        renderPins();
       }
 
       function buildRowEl(row) {
@@ -536,10 +635,14 @@
           '<td class="py-2 pr-3 mono cell-edit" data-field="tag">' + escHtml(row.tag) + '</td>' +
           '<td class="py-2 pr-3 cell-edit" data-field="qr">' + escHtml(row.qr) + '</td>' +
           '<td class="py-2 pr-3 cell-edit" data-field="barcode">' + barcodeHtml + '</td>' +
+          '<td class="py-2 text-center">' +
+            '<button class="place-btn' + (isPlaced(row) ? ' placed' : '') + '" aria-label="Place on plan">📍</button>' +
+          '</td>' +
           '<td class="py-2 text-right">' +
             '<button class="del-btn text-gray-400 hover:text-red-600 px-2" aria-label="Delete">&times;</button>' +
           '</td>';
         tr.querySelector('.del-btn').addEventListener('click', () => onDeleteClick(tr, row));
+        tr.querySelector('.place-btn').addEventListener('click', () => onPlaceClick(row));
         tr.querySelectorAll('.cell-edit').forEach(cell => attachCellEditing(cell, cell.dataset.field, row));
         attachDragHandle(tr);
         return tr;
@@ -590,6 +693,7 @@
         rebuildSets();
         saveLog();
         refreshPreview();
+        if (field === 'tag') renderPins();
       }
 
       let dragCtx = null;
@@ -684,6 +788,7 @@
       function commitDelete(tr, row) {
         const i = log.findIndex(r => r.tag === row.tag);
         if (i >= 0) log.splice(i, 1);
+        if (placingRow === row) endPlacement();
         rebuildSets();
         tr.classList.add('row-deleted');
         setTimeout(() => { saveLog(); renderLog(); }, 240);
@@ -749,6 +854,508 @@
         }
         beepSuccess();
         if (navigator.vibrate) { try { navigator.vibrate(50); } catch (_) {} }
+        if (placeAfterScan && activePlan()) startPlacement(row, true);
+      }
+
+      // ---------- Site plans: storage ----------
+      let dbPromise = null;
+      function idb() {
+        if (!dbPromise) {
+          dbPromise = new Promise((resolve, reject) => {
+            const req = indexedDB.open(IDB_NAME, 1);
+            req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE, { keyPath: 'id' });
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+        }
+        return dbPromise;
+      }
+      async function idbTx(mode, fn) {
+        const db = await idb();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, mode);
+          const req = fn(tx.objectStore(IDB_STORE));
+          tx.oncomplete = () => resolve(req.result);
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
+        });
+      }
+      const idbGetAll = () => idbTx('readonly', s => s.getAll());
+      const idbPut = (p) => idbTx('readwrite', s => s.put(p));
+      const idbDelete = (id) => idbTx('readwrite', s => s.delete(id));
+
+      function activePlan() { return plans.find(p => p.id === activePlanId) || null; }
+      function planName(id) { const p = plans.find(p => p.id === id); return p ? p.name : ''; }
+      function isPlaced(row) { return !!row.plan && typeof row.x === 'number' && typeof row.y === 'number'; }
+      function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+      function round5(v) { return Math.round(v * 1e5) / 1e5; }
+      function safeFileName(s) { return String(s).replace(/[^\w.-]+/g, '_').slice(0, 60) || 'plan'; }
+
+      function uniquePlanName(base) {
+        const taken = new Set(plans.map(p => p.name.toLowerCase()));
+        if (!taken.has(base.toLowerCase())) return base;
+        for (let i = 2; ; i++) {
+          const n = base + ' (' + i + ')';
+          if (!taken.has(n.toLowerCase())) return n;
+        }
+      }
+
+      function loadImage(blob) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => resolve({ img, url });
+          img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not decode image')); };
+          img.src = url;
+        });
+      }
+      function canvasToBlob(canvas, type, quality) {
+        return new Promise((resolve, reject) => {
+          canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode image')), type, quality);
+        });
+      }
+
+      // Decode, downscale to PLAN_MAX_SIDE (keeps phone memory and canvas
+      // limits in check), and return a plan record ready for IndexedDB.
+      async function makePlan(file) {
+        const { img, url } = await loadImage(file);
+        try {
+          let w = img.naturalWidth, h = img.naturalHeight;
+          if (!w || !h) throw new Error('Empty image');
+          let blob = new Blob([file], { type: file.type });
+          const scale = Math.min(1, PLAN_MAX_SIDE / Math.max(w, h));
+          if (scale < 1) {
+            w = Math.round(w * scale); h = Math.round(h * scale);
+            const c = document.createElement('canvas');
+            c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            blob = await canvasToBlob(c, file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.92);
+          }
+          const base = (String(file.name || '').replace(/\.[^.]+$/, '').trim() || 'Plan').slice(0, 60);
+          return {
+            id: 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+            name: uniquePlanName(base), blob, w, h, created: Date.now(),
+          };
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      }
+
+      async function loadPlans() {
+        try { plans = (await idbGetAll()) || []; }
+        catch (_) { plans = []; toast('Could not open plan storage', 'red'); }
+        plans.sort((a, b) => a.created - b.created);
+        if (!activePlan()) activePlanId = plans.length ? plans[0].id : null;
+        renderPlanUI(true);
+      }
+
+      async function addPlanFiles(files) {
+        let added = 0, lastId = null;
+        for (const file of files) {
+          try {
+            const p = await makePlan(file);
+            await idbPut(p);
+            plans.push(p);
+            added++; lastId = p.id;
+          } catch (err) {
+            toast('Could not add ' + file.name + ': ' + (err.message || err), 'red');
+          }
+        }
+        if (!added) return;
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+        setActivePlan(lastId);
+        toast('Added ' + added + ' plan' + (added === 1 ? '' : 's'), 'green');
+      }
+
+      function setActivePlan(id) {
+        activePlanId = id;
+        if (id) localStorage.setItem(STORAGE_ACTIVE_PLAN, id);
+        else localStorage.removeItem(STORAGE_ACTIVE_PLAN);
+        renderPlanUI(true);
+      }
+
+      // ---------- Site plans: rendering ----------
+      function renderPlanUI(reloadImage) {
+        const p = activePlan();
+        ['btnRenamePlan', 'btnDeletePlan', 'btnPlanPng', 'btnPlanFit', 'planSelect']
+          .forEach(id => $(id).classList.toggle('hidden', !p));
+        const sel = $('planSelect');
+        sel.innerHTML = '';
+        for (const pl of plans) {
+          const o = document.createElement('option');
+          o.value = pl.id;
+          o.textContent = pl.name;
+          sel.appendChild(o);
+        }
+        if (p) sel.value = p.id;
+        $('planEmpty').classList.toggle('hidden', !!p);
+        $('planStage').classList.toggle('hidden', !p);
+        if (reloadImage) {
+          if (planUrl) { URL.revokeObjectURL(planUrl); planUrl = null; }
+          if (p) {
+            planUrl = URL.createObjectURL(p.blob);
+            const stage = $('planStage');
+            stage.style.width = p.w + 'px';
+            stage.style.height = p.h + 'px';
+            $('planImg').src = planUrl;
+            fitView();
+          } else {
+            $('planImg').removeAttribute('src');
+          }
+        }
+        renderPins();
+      }
+
+      function pinTransform() { return 'translate(-50%,-50%) scale(' + (1 / view.s) + ')'; }
+
+      function renderPins() {
+        let unplaced = 0;
+        for (const r of log) if (!isPlaced(r)) unplaced++;
+        $('planUnplaced').textContent = !log.length ? '' : (unplaced ? unplaced + ' unplaced' : 'All placed');
+        const host = $('planPins');
+        host.innerHTML = '';
+        const p = activePlan();
+        if (!p) return;
+        const t = pinTransform();
+        for (const r of log) {
+          if (r.plan !== p.id || !isPlaced(r)) continue;
+          const el = document.createElement('div');
+          el.className = 'pin' + (r.tag === selectedTag ? ' selected' : '');
+          el.style.left = (r.x * 100) + '%';
+          el.style.top = (r.y * 100) + '%';
+          el.style.transform = t;
+          el.dataset.tag = r.tag;
+          const label = document.createElement('span');
+          label.className = 'pin-label';
+          label.textContent = r.tag;
+          el.appendChild(label);
+          host.appendChild(el);
+        }
+      }
+
+      function viewerSize() { const v = $('planViewer'); return { w: v.clientWidth, h: v.clientHeight }; }
+      function fitScale() {
+        const p = activePlan();
+        if (!p) return 1;
+        const vs = viewerSize();
+        return Math.min(vs.w / p.w, vs.h / p.h) || 1;
+      }
+      function fitView() {
+        const p = activePlan();
+        if (!p) return;
+        const vs = viewerSize();
+        view.s = fitScale();
+        view.tx = (vs.w - p.w * view.s) / 2;
+        view.ty = (vs.h - p.h * view.s) / 2;
+        applyView();
+      }
+      function applyView() {
+        $('planStage').style.transform = 'translate(' + view.tx + 'px,' + view.ty + 'px) scale(' + view.s + ')';
+        const t = pinTransform();
+        $('planPins').querySelectorAll('.pin').forEach(el => { el.style.transform = t; });
+      }
+      // Zoom about (cx, cy), given in viewer-relative pixels.
+      function zoomAt(cx, cy, s) {
+        const f = fitScale();
+        s = Math.max(f * 0.5, Math.min(Math.max(f * 20, 4), s));
+        view.tx = cx - (cx - view.tx) * s / view.s;
+        view.ty = cy - (cy - view.ty) * s / view.s;
+        view.s = s;
+        applyView();
+      }
+
+      function selectTag(tag, scrollToRow) {
+        selectedTag = tag;
+        renderPins();
+        if (!tag || !scrollToRow) return;
+        const tr = Array.from($('logBody').children).find(r => r.dataset.tag === tag);
+        if (!tr) return;
+        tr.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        tr.classList.add('row-flash');
+        setTimeout(() => tr.classList.remove('row-flash'), 1500);
+      }
+
+      // ---------- Site plans: placement ----------
+      function startPlacement(row, fromScan) {
+        placingRow = row;
+        returnToScanner = !!fromScan;
+        // Pause the camera so a second scan can't land mid-placement.
+        if (scannerRunning && !scannerPaused) {
+          try { qrInstance.pause(true); scannerPaused = true; } catch (_) {}
+        }
+        resetBarcodeBuffer();
+        $('placeTag').textContent = row.tag;
+        $('placeBanner').classList.remove('hidden');
+        $('planViewer').classList.add('placing');
+        $('planSection').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+
+      function endPlacement() {
+        placingRow = null;
+        $('placeBanner').classList.add('hidden');
+        $('planViewer').classList.remove('placing');
+        if (scannerPaused) {
+          scannerPaused = false;
+          if (scannerRunning) { try { qrInstance.resume(); } catch (_) {} }
+        }
+        if (returnToScanner && scannerRunning) $('reader').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        returnToScanner = false;
+      }
+
+      function finishPlacement(x, y) {
+        const row = placingRow;
+        row.plan = activePlanId;
+        row.x = round5(x);
+        row.y = round5(y);
+        saveLog();
+        endPlacement();
+        renderLog();
+        if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) {} }
+      }
+
+      function onPlaceClick(row) {
+        if (!plans.length) { toast('Add a site plan first', 'orange'); return; }
+        if (isPlaced(row) && row.plan !== activePlanId && plans.some(p => p.id === row.plan)) setActivePlan(row.plan);
+        selectTag(row.tag, false);
+        startPlacement(row, false);
+      }
+
+      function onPlanTap(pt, target) {
+        const p = activePlan();
+        if (!p) return;
+        if (placingRow) {
+          const x = (pt.x - view.tx) / view.s / p.w;
+          const y = (pt.y - view.ty) / view.s / p.h;
+          if (x < 0 || x > 1 || y < 0 || y > 1) { toast('Tap inside the plan', 'orange'); return; }
+          finishPlacement(x, y);
+          return;
+        }
+        const pin = target && target.closest ? target.closest('.pin') : null;
+        if (pin) selectTag(pin.dataset.tag, true);
+        else if (selectedTag) selectTag(null);
+      }
+
+      // Pan (1 pointer), pinch-zoom (2 pointers), wheel zoom; a tap is a
+      // single-pointer press that moved less than TAP_SLOP_PX.
+      function wirePlanViewer() {
+        const v = $('planViewer');
+        const pts = new Map();
+        let g = null;
+        const rel = (e) => { const r = v.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+        const pinch = () => {
+          const [a, b] = Array.from(pts.values());
+          return { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
+        };
+        v.addEventListener('pointerdown', (e) => {
+          if (!activePlan()) return;
+          try { v.setPointerCapture(e.pointerId); } catch (_) {}
+          pts.set(e.pointerId, rel(e));
+          if (pts.size === 1) g = { start: rel(e), target: e.target, moved: false, multi: false, pinch: null };
+          else if (g) { g.multi = true; if (pts.size === 2) g.pinch = pinch(); }
+        });
+        v.addEventListener('pointermove', (e) => {
+          if (!g || !pts.has(e.pointerId)) return;
+          const prev = pts.get(e.pointerId);
+          const cur = rel(e);
+          pts.set(e.pointerId, cur);
+          if (pts.size === 1) {
+            if (!g.moved && Math.hypot(cur.x - g.start.x, cur.y - g.start.y) < TAP_SLOP_PX) return;
+            g.moved = true;
+            view.tx += cur.x - prev.x;
+            view.ty += cur.y - prev.y;
+            applyView();
+          } else if (pts.size === 2) {
+            const now = pinch();
+            if (g.pinch && g.pinch.d > 0) {
+              view.tx += now.mx - g.pinch.mx;
+              view.ty += now.my - g.pinch.my;
+              zoomAt(now.mx, now.my, view.s * now.d / g.pinch.d);
+            }
+            g.pinch = now;
+          }
+        });
+        const end = (e) => {
+          if (!pts.has(e.pointerId)) return;
+          pts.delete(e.pointerId);
+          if (!g) return;
+          if (pts.size < 2) g.pinch = null;
+          if (pts.size === 0) {
+            if (!g.moved && !g.multi && e.type === 'pointerup') onPlanTap(g.start, g.target);
+            g = null;
+          }
+        };
+        v.addEventListener('pointerup', end);
+        v.addEventListener('pointercancel', end);
+        v.addEventListener('wheel', (e) => {
+          if (!activePlan()) return;
+          e.preventDefault();
+          const p = rel(e);
+          zoomAt(p.x, p.y, view.s * Math.exp(-e.deltaY * 0.0015));
+        }, { passive: false });
+        // Refit only on width changes: mobile URL-bar show/hide fires resize too.
+        let lastW = v.clientWidth;
+        window.addEventListener('resize', () => {
+          const w = v.clientWidth;
+          if (w !== lastW) { lastW = w; fitView(); }
+        });
+      }
+
+      // ---------- Site plans: annotated PNG ----------
+      async function doPlanPng() {
+        const p = activePlan();
+        if (!p) return;
+        let loaded;
+        try { loaded = await loadImage(p.blob); }
+        catch (_) { toast('Could not render plan', 'red'); return; }
+        try {
+          const c = document.createElement('canvas');
+          c.width = p.w; c.height = p.h;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(loaded.img, 0, 0, p.w, p.h);
+          const r = Math.max(6, Math.round(Math.max(p.w, p.h) / 250));
+          const font = Math.round(r * 1.8);
+          ctx.font = '600 ' + font + 'px "JetBrains Mono", monospace';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          let n = 0;
+          for (const row of log) {
+            if (row.plan !== p.id || !isPlaced(row)) continue;
+            const x = row.x * p.w, y = row.y * p.h;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = '#dc2626';
+            ctx.fill();
+            ctx.lineWidth = Math.max(2, r / 3);
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+            const lx = x + r * 1.6;
+            ctx.lineWidth = Math.max(3, font / 4);
+            ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+            ctx.strokeText(row.tag, lx, y);
+            ctx.fillStyle = '#111827';
+            ctx.fillText(row.tag, lx, y);
+            n++;
+          }
+          const blob = await canvasToBlob(c, 'image/png');
+          const ok = await writeFile('plan_' + safeFileName(p.name) + '_' + dateStamp() + '.png', blob, PNG_TYPE);
+          if (ok) toast('Downloaded plan with ' + n + ' pin' + (n === 1 ? '' : 's'), 'green');
+        } catch (err) {
+          toast('PNG error: ' + (err.message || err), 'red');
+        } finally {
+          URL.revokeObjectURL(loaded.url);
+        }
+      }
+
+      // ---------- Site plans: delete / rename ----------
+      function openDeletePlanModal() {
+        const p = activePlan();
+        if (!p) return;
+        $('deletePlanName').textContent = p.name;
+        $('deletePlanModal').classList.remove('hidden');
+      }
+      function closeDeletePlanModal() { $('deletePlanModal').classList.add('hidden'); }
+      async function doDeletePlan() {
+        closeDeletePlanModal();
+        const p = activePlan();
+        if (!p) return;
+        try { await idbDelete(p.id); }
+        catch (_) { toast('Could not delete plan', 'red'); return; }
+        plans = plans.filter(x => x.id !== p.id);
+        let unplaced = 0;
+        for (const r of log) {
+          if (r.plan === p.id) { delete r.plan; delete r.x; delete r.y; unplaced++; }
+        }
+        if (unplaced) saveLog();
+        if (placingRow) endPlacement();
+        setActivePlan(plans.length ? plans[0].id : null);
+        renderLog();
+        toast('Plan deleted' + (unplaced ? ' — ' + unplaced + ' row' + (unplaced === 1 ? '' : 's') + ' unplaced' : ''), 'orange');
+      }
+
+      function openRenamePlanModal() {
+        const p = activePlan();
+        if (!p) return;
+        $('renamePlanInput').value = p.name;
+        $('renamePlanModal').classList.remove('hidden');
+        $('renamePlanInput').focus();
+        $('renamePlanInput').select();
+      }
+      function closeRenamePlanModal() { $('renamePlanModal').classList.add('hidden'); }
+      async function doRenamePlan() {
+        const p = activePlan();
+        if (!p) { closeRenamePlanModal(); return; }
+        const name = $('renamePlanInput').value.trim().slice(0, 60);
+        if (!name) { toast('Name is required', 'orange'); return; }
+        if (plans.some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) {
+          toast('A plan named ' + name + ' already exists', 'orange');
+          return;
+        }
+        const old = p.name;
+        p.name = name;
+        try { await idbPut(p); }
+        catch (_) { p.name = old; toast('Could not rename plan', 'red'); return; }
+        closeRenamePlanModal();
+        renderPlanUI(false);
+      }
+
+      // ---------- Log re-import ----------
+      // Accepts this app's exported CSV (Tag,QR,Barcode[,Plan,X,Y]); V4.5 exports
+      // without plan columns import as unplaced rows.
+      function parseImportCsv(text) {
+        const result = Papa.parse(text, {
+          header: true,
+          skipEmptyLines: true,
+          transformHeader: h => String(h || '').replace(/^﻿/, '').trim().toLowerCase(),
+        });
+        const headers = (result.meta && result.meta.fields) ? result.meta.fields : [];
+        if (!headers.includes('tag')) throw new Error('CSV must contain a "Tag" column');
+        const planIds = new Map(plans.map(p => [p.name.toLowerCase(), p.id]));
+        const tags = new Set(), qrs = new Set(), bars = new Set(), missing = new Set();
+        const rows = [];
+        let skipped = 0;
+        for (const r of (result.data || [])) {
+          const tag = String(r.tag || '').trim();
+          const qr = String(r.qr || '').trim() || 'NOT FOUND';
+          const barcode = String(r.barcode || '').trim() || 'NOT FOUND';
+          const nqr = qr !== 'NOT FOUND' ? normalizeInstall(qr) : null;
+          if (!tag || tags.has(tag) || (nqr && qrs.has(nqr)) || (barcode !== 'NOT FOUND' && bars.has(barcode))) {
+            skipped++;
+            continue;
+          }
+          tags.add(tag);
+          if (nqr) qrs.add(nqr);
+          if (barcode !== 'NOT FOUND') bars.add(barcode);
+          const row = { time: '', tag: tag, qr: qr, barcode: barcode };
+          const pname = String(r.plan || '').trim();
+          const x = parseFloat(r.x), y = parseFloat(r.y);
+          if (pname && isFinite(x) && isFinite(y)) {
+            const id = planIds.get(pname.toLowerCase());
+            if (id) { row.plan = id; row.x = clamp01(x / 100); row.y = clamp01(y / 100); }
+            else missing.add(pname);
+          }
+          rows.push(row);
+        }
+        return { rows, skipped, missing: Array.from(missing) };
+      }
+
+      function openImportModal(imp) {
+        pendingImport = imp;
+        $('importModalText').textContent = 'The current ' + log.length + ' row' + (log.length === 1 ? '' : 's') +
+          ' will be replaced by ' + imp.rows.length + ' imported row' + (imp.rows.length === 1 ? '' : 's') + '.';
+        $('importModal').classList.remove('hidden');
+      }
+      function closeImportModal() { pendingImport = null; $('importModal').classList.add('hidden'); }
+
+      function applyImport(imp) {
+        if (placingRow) endPlacement();
+        selectedTag = null;
+        log = imp.rows;
+        rebuildSets();
+        saveLog();
+        renderLog();
+        toast('Imported ' + log.length + ' row' + (log.length === 1 ? '' : 's'), 'green');
+        if (imp.skipped) toast(imp.skipped + ' duplicate or blank row' + (imp.skipped === 1 ? '' : 's') + ' skipped', 'orange', 9000);
+        if (imp.missing.length) toast('Plan not loaded: ' + imp.missing.join(', ') + ' — those rows are unplaced', 'orange', 9000);
       }
 
       function setStartButtonState(running) {
@@ -808,6 +1415,7 @@
         if (!qrInstance || !scannerRunning) { setStartButtonState(false); return; }
         try { await qrInstance.stop(); } catch (_) {}
         scannerRunning = false;
+        scannerPaused = false;
         setStartButtonState(false);
       }
 
@@ -829,11 +1437,12 @@
         }
       }
 
-      function defaultFilename() {
+      function dateStamp() {
         const d = new Date();
         const pad = n => String(n).padStart(2, '0');
-        return 'scan_log_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
       }
+      function defaultFilename() { return 'scan_log_' + dateStamp(); }
 
       function csvQuote(v) {
         const s = String(v == null ? '' : v);
@@ -841,22 +1450,32 @@
       }
 
       function buildCsvText(rows) {
-        const lines = ['Tag,QR,Barcode'];
+        const lines = ['Tag,QR,Barcode,Plan,X,Y'];
         for (const r of rows) {
-          lines.push([r.tag, r.qr, r.barcode].map(csvQuote).join(','));
+          const pname = isPlaced(r) ? planName(r.plan) : '';
+          lines.push([
+            r.tag, r.qr, r.barcode, pname,
+            pname ? (r.x * 100).toFixed(2) : '',
+            pname ? (r.y * 100).toFixed(2) : '',
+          ].map(csvQuote).join(','));
         }
         return lines.join('\r\n') + '\r\n';
       }
 
-      async function writeFile(filename, text) {
+      const CSV_TYPE = { description: 'CSV', mime: 'text/csv', ext: '.csv' };
+      const PNG_TYPE = { description: 'PNG image', mime: 'image/png', ext: '.png' };
+
+      // data: string or Blob. type: CSV_TYPE (default) or PNG_TYPE.
+      async function writeFile(filename, data, type) {
+        type = type || CSV_TYPE;
         if (window.showSaveFilePicker) {
           try {
             const handle = await window.showSaveFilePicker({
               suggestedName: filename,
-              types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }],
+              types: [{ description: type.description, accept: { [type.mime]: [type.ext] } }],
             });
             const writable = await handle.createWritable();
-            await writable.write(text);
+            await writable.write(data);
             await writable.close();
             return true;
           } catch (err) {
@@ -864,7 +1483,7 @@
             // Other errors: fall through to anchor fallback.
           }
         }
-        const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+        const blob = data instanceof Blob ? data : new Blob([data], { type: type.mime + ';charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
@@ -884,6 +1503,8 @@
       function openClearModal() { $('clearModal').classList.remove('hidden'); }
       function closeClearModal() { $('clearModal').classList.add('hidden'); }
       function doClearAll() {
+        if (placingRow) endPlacement();
+        selectedTag = null;
         log = [];
         scannedSet.clear();
         tagSet.clear();
@@ -1003,10 +1624,74 @@
           if (e.target === $('clearCsvModal')) closeClearCsvModal();
         });
 
+        // Site plans
+        $('btnAddPlan').addEventListener('click', () => $('planFile').click());
+        $('planFile').addEventListener('change', (e) => {
+          const files = Array.from(e.target.files || []);
+          e.target.value = '';
+          if (files.length) addPlanFiles(files);
+        });
+        $('planSelect').addEventListener('change', (e) => setActivePlan(e.target.value));
+        $('btnPlanFit').addEventListener('click', fitView);
+        $('btnPlanPng').addEventListener('click', doPlanPng);
+        $('cfgPlaceAfterScan').checked = placeAfterScan;
+        $('cfgPlaceAfterScan').addEventListener('change', (e) => {
+          placeAfterScan = e.target.checked;
+          localStorage.setItem(STORAGE_PLACE_AFTER_SCAN, placeAfterScan ? '1' : '0');
+        });
+        $('btnPlaceSkip').addEventListener('click', endPlacement);
+        wirePlanViewer();
+
+        $('btnDeletePlan').addEventListener('click', openDeletePlanModal);
+        $('btnDeletePlanCancel').addEventListener('click', closeDeletePlanModal);
+        $('btnDeletePlanConfirm').addEventListener('click', doDeletePlan);
+        $('deletePlanModal').addEventListener('click', (e) => {
+          if (e.target === $('deletePlanModal')) closeDeletePlanModal();
+        });
+
+        $('btnRenamePlan').addEventListener('click', openRenamePlanModal);
+        $('btnRenamePlanCancel').addEventListener('click', closeRenamePlanModal);
+        $('btnRenamePlanConfirm').addEventListener('click', doRenamePlan);
+        $('renamePlanInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); doRenamePlan(); }
+        });
+        $('renamePlanModal').addEventListener('click', (e) => {
+          if (e.target === $('renamePlanModal')) closeRenamePlanModal();
+        });
+
+        // Log re-import
+        $('btnImport').addEventListener('click', () => $('importFile').click());
+        $('importFile').addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = '';
+          if (!file) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            let imp;
+            try { imp = parseImportCsv(String(reader.result || '')); }
+            catch (err) { toast('Import error: ' + (err.message || err), 'red'); return; }
+            if (log.length) openImportModal(imp); else applyImport(imp);
+          };
+          reader.onerror = () => toast('Could not read file', 'red');
+          reader.readAsText(file);
+        });
+        $('btnImportCancel').addEventListener('click', closeImportModal);
+        $('btnImportConfirm').addEventListener('click', () => {
+          const imp = pendingImport;
+          closeImportModal();
+          if (imp) applyImport(imp);
+        });
+        $('importModal').addEventListener('click', (e) => {
+          if (e.target === $('importModal')) closeImportModal();
+        });
+
         document.addEventListener('keydown', (e) => {
           if (e.key !== 'Escape') return;
           if (!$('clearModal').classList.contains('hidden')) closeClearModal();
           if (!$('clearCsvModal').classList.contains('hidden')) closeClearCsvModal();
+          if (!$('deletePlanModal').classList.contains('hidden')) closeDeletePlanModal();
+          if (!$('renamePlanModal').classList.contains('hidden')) closeRenamePlanModal();
+          if (!$('importModal').classList.contains('hidden')) closeImportModal();
         });
 
         document.addEventListener('visibilitychange', () => {
@@ -1022,6 +1707,7 @@
       renderCsvStatus();
       renderModeUI();
       renderLog();
+      loadPlans();
     })();
   </script>
   <script>

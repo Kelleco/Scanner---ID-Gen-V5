@@ -1,7 +1,7 @@
 {
-  "name": "Scanner & ID Gen",
-  "short_name": "Scanner ID",
-  "description": "Camera-based barcode/QR scanning and sequential ID tagging. Works offline.",
+  "name": "Scanner & ID Gen V5",
+  "short_name": "Scanner V5",
+  "description": "Camera-based barcode/QR scanning, sequential ID tagging and site-plan placement. Works offline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
