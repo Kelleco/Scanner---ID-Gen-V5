@@ -373,10 +373,11 @@ function importScanLogCsv(text, mode) {
     t.rows.forEach(function (r) {
       if (!r.some(function (v) { return String(v).trim(); })) return; // blank line
       var tag = cell_(r, ct);
-      var qr = cell_(r, cq), bar = cell_(r, cb) || 'NOT FOUND';
-      if (!qr || qr === 'NOT FOUND') qr = 'NF';  // QR placeholder (barcode with no Install No)
-      var nq = qr !== 'NF' ? normInstall_(qr) : '';
-      if (!tag || tags[tag] || (nq && qrs[nq]) || (bar !== 'NOT FOUND' && bars[bar])) { skipped++; return; }
+      // Blank QR/Barcode stay blank (plan-mode rows); an old 'NOT FOUND' QR becomes NF.
+      var qr = cell_(r, cq), bar = cell_(r, cb);
+      if (qr === 'NOT FOUND') qr = 'NF';
+      var nq = qr && qr !== 'NF' ? normInstall_(qr) : '';
+      if (!tag || tags[tag] || (nq && qrs[nq]) || (bar && bar !== 'NOT FOUND' && bars[bar])) { skipped++; return; }
       remember(tag, qr, bar);
       var body = { tag: tag, device: cell_(r, cd), qr: qr, barcode: bar, time: '', updated: now, order: base - added };
       var plan = cell_(r, cp), x = parseFloat(cell_(r, cx)), y = parseFloat(cell_(r, cy));

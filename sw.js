@@ -1,7 +1,7 @@
 'use strict';
 
 // Bump this version to force a refresh of the cached app shell.
-const CACHE = 'scanner-id-v5-6';
+const CACHE = 'scanner-id-v5-7';
 
 // Same-origin app shell. addAll() rejects if any of these fail to fetch,
 // so a partial/broken install never silently "succeeds".

@@ -122,11 +122,16 @@
           <input id="cfgPlaceAfterScan" type="checkbox" class="rounded">
           <span>Place after scan</span>
         </label>
+        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none" title="Each tap on the plan adds a new row with the next ID (or the tag you type), with no QR or Barcode">
+          <input id="cfgPlanMode" type="checkbox" class="rounded">
+          <span>Plan mode</span>
+        </label>
         <button id="btnPlanFit" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 hidden">Fit</button>
         <span id="planUnplaced" class="text-xs text-gray-500"></span>
       </div>
       <div id="placeBanner" class="hidden flex flex-wrap items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
         <span>Tap the plan to place <span id="placeTag" class="mono font-semibold"></span></span>
+        <input id="placeTagInput" type="text" maxlength="40" placeholder="Tag (optional)" aria-label="Tag for the next pin (optional)" class="hidden mono w-32 rounded border-gray-300 px-2 py-0.5 text-sm">
         <label class="flex items-center gap-1">
           <span>Device</span>
           <select id="placeDevice" class="rounded border-gray-300 text-sm py-0.5 pl-2 pr-7"></select>
@@ -313,6 +318,8 @@
       const STORAGE_SORT = 'qrtag_sort';
       const STORAGE_ACTIVE_PLAN = 'qrtag_active_plan';
       const STORAGE_PLACE_AFTER_SCAN = 'qrtag_place_after_scan';
+      const STORAGE_PLAN_MODE = 'qrtag_plan_mode';
+      let planMode = false;   // each tap on the plan adds a new row (no scan)
       const SCAN_COOLDOWN_MS = 1500;
       const DELETE_CONFIRM_MS = 3000;
       const REQUIRED_READS = 2;
@@ -375,7 +382,8 @@
       // Older rows used 'NOT FOUND'; both count as "no QR".
       const QR_NF = 'NF';
       function isQrNF(v) { return !v || v === QR_NF || v === 'NOT FOUND'; }
-      function qrValue(v) { const s = String(v == null ? '' : v).trim(); return isQrNF(s) ? QR_NF : s; }
+      // Blank stays blank (plan-mode rows); the old 'NOT FOUND' becomes NF.
+      function qrValue(v) { const s = String(v == null ? '' : v).trim(); return s && isQrNF(s) ? QR_NF : s; }
       let lastDevice = '';
       let editingDevice = -1;
       let optionsLockShown = null;
@@ -425,6 +433,7 @@
           if (raw) Object.assign(sortState, JSON.parse(raw) || {});
         } catch (_) {}
         placeAfterScan = localStorage.getItem(STORAGE_PLACE_AFTER_SCAN) !== '0';
+        planMode = localStorage.getItem(STORAGE_PLAN_MODE) === '1';
         activePlanId = localStorage.getItem(STORAGE_ACTIVE_PLAN);
         const csvText = localStorage.getItem(STORAGE_CSV_TEXT);
         const csvName = localStorage.getItem(STORAGE_CSV_NAME);
@@ -616,7 +625,7 @@
 
       const $ = id => document.getElementById(id);
 
-      function refreshPreview() { $('nextIdPreview').textContent = nextTagId(); }
+      function refreshPreview() { $('nextIdPreview').textContent = nextTagId(); renderPlanModeBanner(); }
 
       function syncAlphaModeUI() {
         const alpha = isAlphaMode();
@@ -957,7 +966,6 @@
           cell.parentElement.dataset.tag = newVal;
         } else if (field === 'qr') {
           row.qr = qrValue(newVal);
-          if (row.qr === QR_NF) cell.innerText = QR_NF;
         } else if (field === 'barcode') {
           if (newVal && newVal !== 'NOT FOUND' && mappedBarcodeSet.has(newVal)) {
             cell.innerHTML = row.barcode === 'NOT FOUND'
@@ -1345,6 +1353,7 @@
           }
         }
         renderPins();
+        renderPlanModeBanner();
       }
 
       function pinTransform() { return 'translate(-50%,-50%) scale(' + (1 / view.s) + ')'; }
@@ -1431,6 +1440,8 @@
         }
         resetBarcodeBuffer();
         $('placeTag').textContent = row.tag;
+        $('placeTagInput').classList.add('hidden');
+        $('btnPlaceSkip').classList.remove('hidden');
         fillDeviceSelect($('placeDevice'), row.device || (devices.includes(lastDevice) ? lastDevice : ''));
         $('placeBanner').classList.remove('hidden');
         $('planViewer').classList.add('placing');
@@ -1447,6 +1458,44 @@
         }
         if (returnToScanner && scannerRunning) $('reader').scrollIntoView({ block: 'start', behavior: 'smooth' });
         returnToScanner = false;
+        renderPlanModeBanner();
+      }
+
+      // Plan mode: the banner stays up while no scanned row is waiting, and
+      // each tap on the plan adds a new row.
+      function renderPlanModeBanner() {
+        if (placingRow) return;   // a scanned row's placement owns the banner
+        const on = planMode && !!activePlan();
+        $('placeBanner').classList.toggle('hidden', !on);
+        $('planViewer').classList.toggle('placing', on);
+        if (!on) return;
+        const typed = $('placeTagInput').value.trim();
+        $('placeTag').textContent = typed || nextTagId();
+        $('placeTagInput').classList.remove('hidden');
+        $('btnPlaceSkip').classList.add('hidden');
+        const sel = $('placeDevice');
+        fillDeviceSelect(sel, sel.options.length ? sel.value : (devices.includes(lastDevice) ? lastDevice : ''));
+      }
+
+      function addPlanModeRow(x, y) {
+        const inp = $('placeTagInput');
+        const tag = inp.value.trim() || nextTagId();
+        if (tagSet.has(tag)) { toast('Duplicate tag: ' + tag, 'orange', 6000); return; }
+        const top = log.reduce((m, r) => Math.max(m, r.order), 0);
+        const row = {
+          id: newRowId(), order: Math.max(Date.now(), top + 1), time: nowHHMMSS(),
+          tag: tag, device: $('placeDevice').value, qr: '', barcode: '',
+          plan: activePlan().name, x: round5(x), y: round5(y),
+        };
+        log.unshift(row);
+        tagSet.add(tag);
+        setLastDevice(row.device);
+        persistRow(row);
+        saveLog();
+        inp.value = '';
+        renderLog();   // also refreshes pins and the banner's next ID
+        toast('+ ' + tag + (row.device ? ' (' + row.device + ')' : ''), 'blue', 1500);
+        if (navigator.vibrate) { try { navigator.vibrate(30); } catch (_) {} }
       }
 
       function finishPlacement(x, y) {
@@ -1474,11 +1523,11 @@
       function onPlanTap(pt, target) {
         const p = activePlan();
         if (!p) return;
-        if (placingRow) {
+        if (placingRow || planMode) {
           const x = (pt.x - view.tx) / view.s / p.w;
           const y = (pt.y - view.ty) / view.s / p.h;
           if (x < 0 || x > 1 || y < 0 || y > 1) { toast('Tap inside the plan', 'orange'); return; }
-          finishPlacement(x, y);
+          if (placingRow) finishPlacement(x, y); else addPlanModeRow(x, y);
           return;
         }
         const pin = target && target.closest ? target.closest('.pin') : null;
@@ -1669,15 +1718,15 @@
         for (const r of (result.data || [])) {
           const tag = String(r.tag || '').trim();
           const qr = qrValue(r.qr);
-          const barcode = String(r.barcode || '').trim() || 'NOT FOUND';
+          const barcode = String(r.barcode || '').trim();
           const nqr = !isQrNF(qr) ? normalizeInstall(qr) : null;
-          if (!tag || tags.has(tag) || (nqr && qrs.has(nqr)) || (barcode !== 'NOT FOUND' && bars.has(barcode))) {
+          if (!tag || tags.has(tag) || (nqr && qrs.has(nqr)) || (barcode && barcode !== 'NOT FOUND' && bars.has(barcode))) {
             skipped++;
             continue;
           }
           tags.add(tag);
           if (nqr) qrs.add(nqr);
-          if (barcode !== 'NOT FOUND') bars.add(barcode);
+          if (barcode && barcode !== 'NOT FOUND') bars.add(barcode);
           const row = { id: newRowId() + rows.length.toString(36), order: 0, time: '', tag: tag, device: String(r.device || '').trim(), qr: qr, barcode: barcode };
           const pname = String(r.plan || '').trim();
           const x = parseFloat(r.x), y = parseFloat(r.y);
@@ -1796,7 +1845,7 @@
         const r = {
           id: String(d.id || ''), order: Number(d.order) || 0, time: String(d.time || ''),
           tag: String(d.tag || '').trim(), device: String(d.device || '').trim(), qr: qrValue(d.qr),
-          barcode: String(d.barcode || '').trim() || 'NOT FOUND',
+          barcode: String(d.barcode || '').trim(),
         };
         const x = Number(d.x), y = Number(d.y);
         if (d.plan && d.x !== '' && d.y !== '' && isFinite(x) && isFinite(y)) { r.plan = String(d.plan); r.x = clamp01(x); r.y = clamp01(y); }
@@ -2224,6 +2273,16 @@
           localStorage.setItem(STORAGE_PLACE_AFTER_SCAN, placeAfterScan ? '1' : '0');
         });
         $('btnPlaceSkip').addEventListener('click', endPlacement);
+        $('cfgPlanMode').checked = planMode;
+        $('cfgPlanMode').addEventListener('change', (e) => {
+          planMode = e.target.checked;
+          localStorage.setItem(STORAGE_PLAN_MODE, planMode ? '1' : '0');
+          if (planMode && !activePlan()) toast('Add a site plan first', 'orange');
+          if (planMode && selectedTag) selectTag(null);
+          renderPlanModeBanner();
+        });
+        $('placeTagInput').addEventListener('input', renderPlanModeBanner);
+        $('placeTagInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 
         // Options: device list
         $('optDevices').addEventListener('click', (e) => {

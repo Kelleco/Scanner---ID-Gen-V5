@@ -86,6 +86,7 @@ Open it once with signal after installing, so the offline copy is saved.
 - **Sharing with a colleague:** give them the Pages link, the Web app URL and the sync key. You all work in the same log.
 - **Changing the sync key:** update `TOKEN` in Script properties, then re-enter the new key on each phone.
 - **Updating the app:** after changing `index.html`, bump `CACHE` in `sw.js`, so installed phones pick up the new version the next time they open with signal.
+- **Plan mode:** tick **Plan mode** in Site Plans to add items without scanning. Each tap on the plan adds a row with the next ID (or the tag you type in the banner) and the selected device; QR and Barcode are left blank.
 - **Device names:** when not connected, edit them in the app's **Options** section. When connected, edit the Sheet's **Devices** tab. When you drop a pin, pick the device in the yellow banner (or *(none)*); the next pin drop starts with the same device.
 - **Updating the script:** after editing `Code.gs`, go to **Deploy → Manage deployments**, edit the deployment, choose **New version**, and deploy. The URL stays the same.
 - **Starting a new job:** **Clear History** and **Import Log** are greyed out while a phone is connected to a Sheet, so one phone can't wipe or replace everyone's log. Use a new Sheet and script for each job, or make a copy of the Sheet to keep a record and then delete the rows in its **Scan Log** tab by hand. To use the buttons, tap **Disconnect this phone** first.
