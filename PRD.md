@@ -76,7 +76,9 @@ Load CSV database → Configure ID format → Start camera → Scan item
 
 ### 4. Activity Log (Scan Results Table)
 
-**Columns:** Tag (ID) · QR (Install No) · Mapped Barcode · 📍 Place · Delete
+**Columns:** Tag (ID) · Device · QR (Install No) · Mapped Barcode · 📍 Place · Delete
+
+- **Device** shows the device assigned when the pin was dropped (`—` when blank). Tapping it opens a dropdown of the device list plus *(none)* (and the row's current value if it's no longer in the list). It's sortable but not part of duplicate checks
 
 - 📍 button (dimmed when unplaced) starts placement for that row on the plan, to place or move it (see §9)
 
@@ -88,7 +90,7 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - **Drag-and-drop reordering** (mouse on desktop, touch on mobile)
 - **Column sorting:** click header to sort ascending/descending; numeric-aware comparison
 - **Soft delete:** inline "Sure?" confirmation, auto-cancels after 3 seconds
-- In **Mapped Barcode mode**, items with no CSV match are logged with `NOT FOUND` (styled red italic); in **QR mode** a value with no CSV match is rejected instead (no row added — see §1)
+- In **Mapped Barcode mode**, items with no CSV match are logged with QR `NF` (older rows used `NOT FOUND`, read as `NF`); in **QR mode** a value with no CSV match is rejected instead (no row added — see §1)
 - Empty state: "No items scanned yet." sentinel row
 - All changes auto-saved to `localStorage`
 
@@ -98,8 +100,8 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - Default filename: `scan_log_YYYY-MM-DD.csv`
 - Modern browsers (Chrome/Edge): native Save dialog via File System Access API (`showSaveFilePicker`)
 - Fallback: standard anchor download (Firefox/Safari/mobile)
-- CSV format: quoted fields, comma-separated, header row (`Tag,QR,Barcode,Plan,X,Y`). Plan is the plan name; X/Y are percentages (2 decimals) of the image width/height; blank for unplaced rows
-- **Import Log** button: loads an exported CSV (V5, or V4.5 without plan columns) and **replaces** the current log after a confirmation modal (skipped when the log is empty). Headers are case-insensitive/BOM-tolerant; only `Tag` is required. Rows with a blank or duplicate Tag, or a duplicate QR/Barcode, are skipped (orange toast with count). Plan names and positions are imported as-is; if a plan of that name isn't loaded on this phone, an orange toast lists it (pins appear once it is added). Imported rows have a blank `time`. When syncing, the import replaces the shared log on the Sheet too
+- CSV format: quoted fields, comma-separated, header row (`Tag,Device,QR,Barcode,Plan,X,Y`). Plan is the plan name; X/Y are percentages (2 decimals) of the image width/height; blank for unplaced rows
+- **Import Log** button: loads an exported CSV (V5 with or without the Device column, or V4.5 without plan columns; columns are matched by header name, a missing Device column loads as blank) and **replaces** the current log after a confirmation modal (skipped when the log is empty). Headers are case-insensitive/BOM-tolerant; only `Tag` is required. Rows with a blank or duplicate Tag, or a duplicate QR/Barcode, are skipped (orange toast with count). Plan names and positions are imported as-is; if a plan of that name isn't loaded on this phone, an orange toast lists it (pins appear once it is added). Imported rows have a blank `time`. When syncing, the import replaces the shared log on the Sheet too
 
 ### 6. Data Persistence
 
@@ -144,10 +146,11 @@ Plan images are stored in **IndexedDB** (database `qrtag`, store `plans`: `{ id,
 - **Add Plan** accepts one or more PNG/JPG images (file picker, `multiple`). Images larger than 4096 px on the longest side are downscaled on import. The plan name defaults to the filename (without extension) and is made unique (`Name (2)`)
 - A **plan picker** (dropdown) switches the active plan; **Rename** (modal, names unique case-insensitively) and **Delete** (confirmation modal) act on the active plan. Renaming a plan renames the Plan on every row placed on it. Deleting a plan removes only the image from this phone: positions are kept (they're shared with other phones) and show again if a plan with the same name is added; the counter reports `N on plans not on this phone`
 - **Viewer:** pan by dragging, pinch-zoom on touch, wheel-zoom on desktop, **Fit** button. Pins are red dots with the Tag label, constant on-screen size at any zoom
-- **Place after scan** (checkbox, default on): when a scan or manual entry is accepted and a plan is loaded, a yellow banner asks to *Tap the plan to place <Tag>*; the viewer is outlined and scrolled into view, the camera is **paused** (html5-qrcode `pause`) and the Code 39 buffer reset. Tapping inside the image places the pin; **Skip** leaves the row unplaced. Either way the camera resumes and the page scrolls back to the scanner
+- **Place after scan** (checkbox, default on): when a scan or manual entry is accepted and a plan is loaded, a yellow banner asks to *Tap the plan to place <Tag>*; the viewer is outlined and scrolled into view, the camera is **paused** (html5-qrcode `pause`) and the Code 39 buffer reset. The banner also has a **Device** dropdown (*(none)* + the device list); it pre-selects the row's own device if it has one, otherwise the last device picked (`qrtag_last_device`). Tapping inside the image places the pin and sets the row's Device to the dropdown's value (blank allowed), remembered for the next drop; **Skip** leaves the row unplaced and its Device unchanged. The 📍 button on a row uses the same banner. Either way the camera resumes and the page scrolls back to the scanner
 - A tap is a single-pointer press that moved < 8 px; a tap outside the image while placing is rejected (orange toast)
 - Outside placement, tapping a pin highlights it and scrolls/flashes its log row
 - An `N unplaced` / `All placed` counter sits next to the toggle
+- **Options section (device names):** a list of device names with Edit (rename), ↑/↓ (reorder), × (remove) and an Add field, ported from device-tracker's Options page. Names are unique case-insensitively. Renaming updates every row using the old name; removing doesn't change existing rows. Stored in `qrtag_devices` (defaults: T-Rex Connect, DualAutogate, Radar X Connect, LP Protecta, Lumnia Fly Light, Gateway). While connected to a Google Sheet the list comes from the Sheet's **Devices** tab and the section is greyed out (§10)
 - **Download PNG** renders the active plan at full stored resolution with pins and Tag labels drawn on, saved as `plan_<name>_YYYY-MM-DD.png` (same save-dialog/fallback mechanism as §5)
 
 ### 10. Google Sheet sync (optional)
@@ -159,9 +162,14 @@ Ported from the Device Tracker app. Backend: `apps-script/Code.gs`, deployed by 
 - **Offline-first:** every change is applied locally, then queued in an **outbox** (`rows/<id>` → row or `null` for delete; `reference` → pairs). The outbox is pushed 800 ms after a change; an entry is dropped only once the Sheet confirms it and it hasn't changed since. Failed syncs retry after 10–15 s; the app also syncs on `online`, when brought back to the foreground, and every 30 s while visible
 - **Transport:** POST `{token, ops, refHash}` as `text/plain` (no CORS preflight) when there are changes, else GET `?token=&refHash=`. Every response carries the Sheet's full Scan Log; unsent local changes are laid on top. A pull is held back while a log cell is being edited or a row dragged, and applied afterwards
 - **Connecting** uploads every row already on the phone (also when switching to a different Sheet). Disconnecting discards unsent changes for the Sheet (the rows stay on the phone)
-- **Edits that sync:** scan, cell edit, placement, drag-reorder (only the moved row's `order` changes unless the list was column-sorted), delete, Clear History (deletes on the Sheet too; copies go to the **Deleted** tab), Import Log, plan rename
+- **Edits that sync:** scan, cell edit, placement, drag-reorder (only the moved row's `order` changes unless the list was column-sorted), delete, plan rename
+- **Clear History and Import Log are disabled** (greyed out) while the phone is connected to a Sheet, including when offline, because they would wipe or replace the shared log for every phone. Disconnect to use them; removed rows still go to the **Deleted** tab
 - **Conflicts:** rows sharing a Tag, QR or Barcode (possible when phones scan between syncs) are highlighted red with one orange toast; they are never auto-renamed. Users are advised to give each phone its own Prefix or Start # range
-- **Reference tab:** the Sheet's Reference tab (headers matched loosely: `Install No.`/`Install No`/`Install Number`, `Barcode`) replaces the reference CSV on every phone. It's sent only when its MD5 hash differs from the phone's. Loading a CSV while connected replaces the Reference tab. Status reads `From Google Sheet: N records`
+- **Reference tab:** the Sheet's Reference tab (headers matched loosely: `Install No.`/`Install No`/`Install Number`, `Barcode`) replaces the reference CSV on every phone. It's sent only when its MD5 hash differs from the phone's; connecting (or disconnecting) resets the phone's hash, so connecting always pulls the tab. An empty tab clears the phone's reference. While connected, the app's **Load CSV** and **Clear** buttons are disabled; the reference is changed only in the Sheet. Status reads `From Google Sheet: N records`
+- **Status line:** when synced, the green line at the top reads `Synced with Google Sheet` followed by the Sheet's title in bold (sent as `sheetName` with every response, so renames show on the next sync)
+- **Devices tab:** one `Device` column; every response carries its names (`devices`). While connected they replace the phone's device list and the Options section is disabled. If the tab is empty, the phone sends its list once (`config/devices`); the script only fills an empty tab, so names edited in the Sheet are never overwritten by a phone
+- **Device column:** the Scan Log and Deleted tabs have `Device` after `Tag`. Sheets made before this are migrated on the script's next run: a column is inserted after Tag so existing data stays in place. The Sheet's **Load Scan Log CSV…** reads an optional Device column
+- **Loading CSV files in the Sheet:** the script adds a **Scanner** menu to the Sheet. **Load Reference CSV…** replaces the Reference tab (needs `Install No.` and `Barcode`). **Load Scan Log CSV…** takes the app's export format (`Tag` required; `QR`, `Barcode`, `Plan`, `X`, `Y` optional) and either **adds** to the Scan Log (rows whose Tag, QR or Barcode is already there are skipped, new rows go below) or **replaces** it (old rows are copied to the **Deleted** tab). Duplicate and blank-Tag rows in the file are skipped. Phones pick up the change on their next sync
 - **Status line** under the header: `Synced with Google Sheet`, `Syncing N changes…`, `No signal: N changes saved on this phone, will sync automatically`, or the error (wrong key, unreachable script, not this script)
 - **Sheet tabs** (created on first use, all cells plain text so `00123` and `14:32:01` are kept as typed): **Scan Log** (`Tag, QR (Install No), Barcode, Plan, X %, Y %, Time, Updated, Row ID, Order`, newest first), **Reference**, **Deleted**. Values starting `= + - @` are stored with a leading `'` and unescaped on read
 - **CSP / service worker:** `connect-src` allows `https://script.google.com https://script.googleusercontent.com`; `sw.js` never intercepts those hosts
@@ -210,6 +218,7 @@ Most toasts auto-dismiss after 3 seconds; warn-and-reject (orange) toasts persis
   "order": 1733412345678, // display order, newest (highest) first
   "time": "14:32:01",
   "tag": "RS001",
+  "device": "T-Rex Connect", // optional — blank when none assigned
   "qr": "12345",
   "barcode": "ABC-789",
   "plan": "Ground",    // optional — plan *name*; absent when unplaced

@@ -51,11 +51,23 @@ The app works straight away, saving on the phone only. Set up the Sheet next if 
 2. Scroll to **Google Sheet sync**.
 3. Paste the **Web app URL**, type the **sync key**, then tap **Save and connect**.
 4. The status should read "Connected". The Sheet gains these tabs:
-   - **Scan Log:** one row per scanned item, with Tag, QR, Barcode, Plan, X %, Y %. The app reads and writes this tab.
-   - **Reference:** the Install No. ↔ Barcode lookup table, shared by every phone. Type or paste into it here, or load a CSV in the app to replace it.
+   - **Scan Log:** one row per scanned item, with Tag, Device, QR, Barcode, Plan, X %, Y %. The app reads and writes this tab.
+   - **Devices:** the device names offered when a pin is dropped, one per row under the **Device** header. Edit, add, remove or reorder them here; phones update within 30 seconds. If the tab is empty, the first phone to connect fills it with its own list. The app's **Options** section is greyed out while connected.
+   - **Reference:** the Install No. ↔ Barcode lookup table, shared by every phone. Load it with **Scanner → Load Reference CSV…** in the Sheet, or type or paste into it. Every connected phone uses this tab. The app's own **Load CSV** and **Clear** buttons are greyed out while connected.
    - **Deleted:** a copy of every row removed in the app, with the time it was removed.
 
 Anything scanned before connecting is sent to the Sheet when you connect.
+
+## Loading CSV files from the Sheet
+
+The script adds a **Scanner** menu to the Google Sheet. Reload the Sheet after pasting the script to see it. Google asks for permission the first time you use it.
+
+- **Scanner → Load Reference CSV…** replaces the **Reference** tab. The file needs **Install No.** and **Barcode** columns.
+- **Scanner → Load Scan Log CSV…** loads a scan log in the format the app exports (Tag, Device, QR, Barcode, Plan, X, Y). Only **Tag** is required; files without a Device column (older exports) load with Device blank. Choose:
+  - **Add:** adds the file's rows below the existing ones. Rows whose Tag, QR or Barcode is already in the log are skipped.
+  - **Replace:** the file becomes the whole log. The old rows are copied to the **Deleted** tab first.
+
+Connected phones pick up the change within about 30 seconds. Load files while the phones are online and synced. A phone holding unsent changes can re-add an old row after a Replace.
 
 ## 4. Add it to the home screen
 
@@ -74,8 +86,9 @@ Open it once with signal after installing, so the offline copy is saved.
 - **Sharing with a colleague:** give them the Pages link, the Web app URL and the sync key. You all work in the same log.
 - **Changing the sync key:** update `TOKEN` in Script properties, then re-enter the new key on each phone.
 - **Updating the app:** after changing `index.html`, bump `CACHE` in `sw.js`, so installed phones pick up the new version the next time they open with signal.
+- **Device names:** when not connected, edit them in the app's **Options** section. When connected, edit the Sheet's **Devices** tab. When you drop a pin, pick the device in the yellow banner (or *(none)*); the next pin drop starts with the same device.
 - **Updating the script:** after editing `Code.gs`, go to **Deploy → Manage deployments**, edit the deployment, choose **New version**, and deploy. The URL stays the same.
-- **Starting a new job:** **Clear History** removes all rows from the app and the Sheet. Removed rows are copied to the **Deleted** tab first. Making a copy of the Sheet keeps a full record. Or use a new Sheet and script for each job.
+- **Starting a new job:** **Clear History** and **Import Log** are greyed out while a phone is connected to a Sheet, so one phone can't wipe or replace everyone's log. Use a new Sheet and script for each job, or make a copy of the Sheet to keep a record and then delete the rows in its **Scan Log** tab by hand. To use the buttons, tap **Disconnect this phone** first.
 
 ## Developing
 

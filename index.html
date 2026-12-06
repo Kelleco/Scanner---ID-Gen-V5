@@ -53,6 +53,9 @@
     .place-btn.placed { opacity: 1; filter: none; }
     .row-flash { background: #fef3c7; transition: background .3s; }
     tr.conflict { background: #fee2e2; }
+    #optionsSection button:disabled, #optionsSection input:disabled { opacity: .45; cursor: not-allowed; }
+    .dev-btn { min-width: 2.5rem; text-align: left; }
+    #btnImport:disabled, #btnClearAll:disabled, #btnLoadCsv:disabled, #btnClearCsv:disabled { opacity: .45; cursor: not-allowed; background-color: #e5e7eb; }
     /* Computer screens: site plans alone on the left two thirds; everything else on the right third. */
     @media (min-width: 1024px) {
       #appRoot { max-width: none; }
@@ -122,8 +125,12 @@
         <button id="btnPlanFit" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 hidden">Fit</button>
         <span id="planUnplaced" class="text-xs text-gray-500"></span>
       </div>
-      <div id="placeBanner" class="hidden flex items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
+      <div id="placeBanner" class="hidden flex flex-wrap items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
         <span>Tap the plan to place <span id="placeTag" class="mono font-semibold"></span></span>
+        <label class="flex items-center gap-1">
+          <span>Device</span>
+          <select id="placeDevice" class="rounded border-gray-300 text-sm py-0.5 pl-2 pr-7"></select>
+        </label>
         <button id="btnPlaceSkip" class="px-3 py-1 rounded bg-white hover:bg-gray-100 text-sm font-medium">Skip</button>
       </div>
       <div id="planViewer">
@@ -151,6 +158,7 @@
             <tr class="text-left text-gray-500 border-b">
               <th class="py-2 pr-1 font-medium w-6"></th>
               <th class="py-2 pr-3 font-medium sort-h" data-col="tag">Tag <span class="sort-arrow"></span></th>
+              <th class="py-2 pr-3 font-medium sort-h" data-col="device">Device <span class="sort-arrow"></span></th>
               <th class="py-2 pr-3 font-medium sort-h" data-col="qr">QR (Install No) <span class="sort-arrow"></span></th>
               <th class="py-2 pr-3 font-medium sort-h" data-col="barcode">Mapped Barcode <span class="sort-arrow"></span></th>
               <th class="py-2 font-medium text-center w-8" title="Plan position">📍</th>
@@ -188,6 +196,18 @@
       <div class="text-sm text-gray-600">Next ID: <span id="nextIdPreview" class="mono font-semibold text-gray-900">RS001</span></div>
     </section>
 
+    <section id="optionsSection" class="bg-white rounded-lg shadow p-4 space-y-3">
+      <h2 class="font-semibold">Options</h2>
+      <p id="optNote" class="text-xs text-gray-500"></p>
+      <h3 class="text-sm font-medium">Devices</h3>
+      <ul id="optDevices" class="divide-y text-sm"></ul>
+      <form id="optAdd" class="flex gap-2">
+        <input id="optNew" type="text" maxlength="60" placeholder="New device name" aria-label="New device name" class="flex-1 min-w-0 rounded border-gray-300 px-2 py-1 text-sm">
+        <button id="optAddBtn" type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-sm font-medium">Add</button>
+      </form>
+      <p id="optMsg" class="text-xs text-gray-600" aria-live="polite"></p>
+    </section>
+
     <section class="bg-white rounded-lg shadow p-4 space-y-2">
       <div class="flex items-center justify-between">
         <h2 class="font-semibold">Reference CSV</h2>
@@ -197,7 +217,7 @@
           <button id="btnClearCsv" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Clear</button>
         </div>
       </div>
-      <div id="csvStatus" class="text-sm text-gray-600">No CSV loaded — scans will log as NOT FOUND.</div>
+      <div id="csvStatus" class="text-sm text-gray-600">No CSV loaded — barcode scans will log QR as NF.</div>
     </section>
 
     <section class="bg-white rounded-lg shadow p-4 space-y-3">
@@ -238,7 +258,7 @@
   <div id="clearCsvModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
     <div class="bg-white rounded-lg shadow-lg max-w-md w-full p-4 space-y-3">
       <h3 class="font-semibold">Clear reference CSV?</h3>
-      <p class="text-sm text-gray-600">The loaded CSV mapping will be removed. Scans will log as NOT FOUND until a new CSV is loaded. The scan log is preserved.</p>
+      <p class="text-sm text-gray-600">The loaded CSV mapping will be removed. Barcode scans will log QR as NF until a new CSV is loaded. The scan log is preserved.</p>
       <div class="flex justify-end gap-2">
         <button id="btnClearCsvCancel" class="px-3 py-1 rounded text-sm bg-gray-200 hover:bg-gray-300">Cancel</button>
         <button id="btnClearCsvConfirm" class="px-3 py-1 rounded text-sm bg-red-600 hover:bg-red-700 text-white font-medium">Clear</button>
@@ -340,6 +360,25 @@
       const STORAGE_OUTBOX = 'qrtag_outbox';
       const STORAGE_SYNC = 'qrtag_sync';
       const STORAGE_REF_HASH = 'qrtag_ref_hash';
+      const STORAGE_SHEET_NAME = 'qrtag_sheet_name';
+      let sheetName = '';
+      function setSheetName(v) {
+        sheetName = String(v || '');
+        try { if (sheetName) localStorage.setItem(STORAGE_SHEET_NAME, sheetName); else localStorage.removeItem(STORAGE_SHEET_NAME); } catch (_) {}
+      }
+      // Device names offered when a pin is dropped (Options section, or the Sheet's Devices tab).
+      const STORAGE_DEVICES = 'qrtag_devices';
+      const STORAGE_LAST_DEVICE = 'qrtag_last_device';
+      const DEFAULT_DEVICES = ['T-Rex Connect', 'DualAutogate', 'Radar X Connect', 'LP Protecta', 'Lumnia Fly Light', 'Gateway'];
+      let devices = DEFAULT_DEVICES.slice();
+      // QR placeholder when a barcode has no Install No in the reference.
+      // Older rows used 'NOT FOUND'; both count as "no QR".
+      const QR_NF = 'NF';
+      function isQrNF(v) { return !v || v === QR_NF || v === 'NOT FOUND'; }
+      function qrValue(v) { const s = String(v == null ? '' : v).trim(); return isQrNF(s) ? QR_NF : s; }
+      let lastDevice = '';
+      let editingDevice = -1;
+      let optionsLockShown = null;
       let outbox = {};
       let syncCfg = { url: '', token: '' };
       let syncMode = 'local';
@@ -366,10 +405,17 @@
           if (raw) log = JSON.parse(raw) || [];
         } catch (_) { log = []; }
         ensureRowMeta(log);
+        log.forEach(r => { r.qr = qrValue(r.qr); });
         try { outbox = JSON.parse(localStorage.getItem(STORAGE_OUTBOX) || '{}') || {}; } catch (_) { outbox = {}; }
         try { Object.assign(syncCfg, JSON.parse(localStorage.getItem(STORAGE_SYNC) || '{}') || {}); } catch (_) {}
         syncMode = syncCfg.url ? 'sheet' : 'local';
         refHash = localStorage.getItem(STORAGE_REF_HASH) || '';
+        sheetName = localStorage.getItem(STORAGE_SHEET_NAME) || '';
+        try {
+          const d = JSON.parse(localStorage.getItem(STORAGE_DEVICES) || 'null');
+          if (Array.isArray(d)) devices = d.map(v => String(v)).filter(Boolean);
+        } catch (_) {}
+        lastDevice = localStorage.getItem(STORAGE_LAST_DEVICE) || '';
         try {
           const raw = localStorage.getItem(STORAGE_CONFIG);
           if (raw) Object.assign(config, JSON.parse(raw) || {});
@@ -390,12 +436,14 @@
       }
       function saveLog() { localStorage.setItem(STORAGE_LOG, JSON.stringify(log)); }
       function saveConfig() { localStorage.setItem(STORAGE_CONFIG, JSON.stringify(config)); }
+      function saveDevices() { try { localStorage.setItem(STORAGE_DEVICES, JSON.stringify(devices)); } catch (_) {} }
+      function setLastDevice(v) { lastDevice = v; try { localStorage.setItem(STORAGE_LAST_DEVICE, v); } catch (_) {} }
       function saveSort() { localStorage.setItem(STORAGE_SORT, JSON.stringify(sortState)); }
 
       function rebuildSets() {
         scannedSet.clear(); tagSet.clear(); mappedBarcodeSet.clear();
         for (const r of log) {
-          if (r.qr && r.qr !== 'NOT FOUND') scannedSet.add(normalizeInstall(r.qr));
+          if (!isQrNF(r.qr)) scannedSet.add(normalizeInstall(r.qr));
           if (r.tag) tagSet.add(r.tag);
           if (r.barcode && r.barcode !== 'NOT FOUND') mappedBarcodeSet.add(r.barcode);
         }
@@ -596,7 +644,9 @@
           status.className = 'text-sm text-green-700';
           clearBtn.classList.remove('hidden');
         } else {
-          status.textContent = 'No CSV loaded — scans will log as NOT FOUND.';
+          status.textContent = syncMode === 'sheet'
+            ? 'No reference data in the Google Sheet yet. Load it with Scanner → Load Reference CSV in the Sheet.'
+            : 'No CSV loaded — barcode scans will log QR as NF.';
           status.className = 'text-sm text-gray-600';
           clearBtn.classList.add('hidden');
         }
@@ -691,7 +741,7 @@
         tbody.innerHTML = '';
         if (log.length === 0) {
           const tr = document.createElement('tr');
-          tr.innerHTML = '<td colspan="6" class="py-3 text-center text-gray-400">No items scanned yet.</td>';
+          tr.innerHTML = '<td colspan="7" class="py-3 text-center text-gray-400">No items scanned yet.</td>';
           tbody.appendChild(tr);
         } else {
           for (const row of log) tbody.appendChild(buildRowEl(row));
@@ -713,6 +763,7 @@
         tr.innerHTML =
           '<td class="py-2 pr-1 text-center"><span class="drag-handle" aria-label="Drag to reorder">⋮⋮</span></td>' +
           '<td class="py-2 pr-3 mono cell-edit" data-field="tag">' + escHtml(row.tag) + '</td>' +
+          '<td class="py-2 pr-3 dev-cell"></td>' +
           '<td class="py-2 pr-3 cell-edit" data-field="qr">' + escHtml(row.qr) + '</td>' +
           '<td class="py-2 pr-3 cell-edit" data-field="barcode">' + barcodeHtml + '</td>' +
           '<td class="py-2 text-center">' +
@@ -724,8 +775,157 @@
         tr.querySelector('.del-btn').addEventListener('click', () => onDeleteClick(tr, row));
         tr.querySelector('.place-btn').addEventListener('click', () => onPlaceClick(row));
         tr.querySelectorAll('.cell-edit').forEach(cell => attachCellEditing(cell, cell.dataset.field, row));
+        const devTd = tr.querySelector('.dev-cell');
+        devTd.appendChild(deviceButton(devTd, row));
         attachDragHandle(tr);
         return tr;
+      }
+
+      // ---------- Devices ----------
+      // Fill a <select> with "(none)", the device list, and the current value
+      // if it's no longer in the list.
+      function fillDeviceSelect(sel, current) {
+        const names = devices.slice();
+        if (current && !names.includes(current)) names.push(current);
+        sel.innerHTML = '';
+        const none = document.createElement('option');
+        none.value = ''; none.textContent = '(none)';
+        sel.appendChild(none);
+        for (const n of names) {
+          const o = document.createElement('option');
+          o.value = n; o.textContent = n;
+          sel.appendChild(o);
+        }
+        sel.value = current || '';
+      }
+
+      function deviceButton(td, row) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'dev-btn hover:underline' + (row.device ? '' : ' text-gray-400');
+        b.textContent = row.device || '—';
+        b.setAttribute('aria-label', 'Device for ' + row.tag);
+        b.addEventListener('click', () => openDeviceCell(td, row));
+        return b;
+      }
+
+      function openDeviceCell(td, row) {
+        const sel = document.createElement('select');
+        sel.className = 'dev-sel rounded border-gray-300 text-sm py-0.5 pl-2 pr-7';
+        fillDeviceSelect(sel, row.device || '');
+        td.innerHTML = '';
+        td.appendChild(sel);
+        sel.focus();
+        let done = false;
+        const finish = (save) => {
+          if (done) return;
+          done = true;
+          if (save && sel.value !== (row.device || '')) {
+            row.device = sel.value;
+            saveLog();
+            persistRow(row);
+          }
+          td.innerHTML = '';
+          td.appendChild(deviceButton(td, row));
+          flushDeferredServer();
+        };
+        sel.addEventListener('change', () => finish(true));
+        sel.addEventListener('blur', () => finish(true));
+        sel.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+      }
+
+      function refreshPlaceDevice() {
+        const sel = $('placeDevice');
+        fillDeviceSelect(sel, sel.value);
+      }
+
+      function renderOptions() {
+        const locked = syncMode === 'sheet';
+        optionsLockShown = locked;
+        $('optNote').textContent = locked
+          ? 'Device names come from the Devices tab in the Google Sheet. Edit them there; phones update within 30 seconds.'
+          : 'The device names offered when you drop a pin. Renaming one updates the rows that use it. Removing one doesn\u2019t change rows already recorded.';
+        const ul = $('optDevices');
+        ul.innerHTML = '';
+        const mk = (label, a, i, aria, disabled, cls) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'px-2 py-0.5 rounded text-xs ' + (cls || 'bg-gray-100 hover:bg-gray-200');
+          b.textContent = label;
+          b.dataset.a = a; b.dataset.i = String(i);
+          b.setAttribute('aria-label', aria);
+          b.disabled = locked || !!disabled;
+          return b;
+        };
+        if (!devices.length) {
+          const li = document.createElement('li');
+          li.className = 'py-1 text-gray-400';
+          li.textContent = locked ? 'No devices in the Google Sheet\u2019s Devices tab yet.' : 'No devices yet. Add one below.';
+          ul.appendChild(li);
+        }
+        devices.forEach((name, i) => {
+          const li = document.createElement('li');
+          li.className = 'flex items-center gap-1 py-1';
+          if (editingDevice === i && !locked) {
+            const inp = document.createElement('input');
+            inp.type = 'text'; inp.maxLength = 60; inp.value = name;
+            inp.className = 'dev-ren flex-1 min-w-0 rounded border-gray-300 px-2 py-0.5 text-sm';
+            inp.setAttribute('aria-label', 'New name for ' + name);
+            li.append(inp, mk('Save', 'save', i, 'Save', false, 'bg-blue-600 hover:bg-blue-700 text-white'), mk('Cancel', 'cancel', i, 'Cancel'));
+          } else {
+            const span = document.createElement('span');
+            span.className = 'flex-1 min-w-0 truncate';
+            span.textContent = name;
+            li.append(span,
+              mk('Edit', 'edit', i, 'Edit ' + name),
+              mk('\u2191', 'up', i, 'Move ' + name + ' up', i === 0),
+              mk('\u2193', 'down', i, 'Move ' + name + ' down', i === devices.length - 1),
+              mk('\u00d7', 'del', i, 'Remove ' + name, false, 'bg-gray-100 hover:bg-red-100'));
+          }
+          ul.appendChild(li);
+        });
+        $('optNew').disabled = locked;
+        $('optAddBtn').disabled = locked;
+        const r = ul.querySelector('.dev-ren');
+        if (r) { r.focus(); r.select(); }
+      }
+
+      function devicesChanged() {
+        saveDevices();
+        renderOptions();
+        refreshPlaceDevice();
+      }
+
+      function renameDevice(i, v) {
+        const old = devices[i];
+        if (!v || v === old) { editingDevice = -1; renderOptions(); return; }
+        if (devices.some((o, j) => j !== i && o.toLowerCase() === v.toLowerCase())) {
+          $('optMsg').textContent = '"' + v + '" is already in the list.';
+          return;
+        }
+        devices[i] = v;
+        editingDevice = -1;
+        let changed = 0;
+        for (const row of log) if (row.device === old) { row.device = v; persistRow(row); changed++; }
+        if (lastDevice === old) setLastDevice(v);
+        if (changed) { saveLog(); renderLog(); }
+        $('optMsg').textContent = 'Renamed "' + old + '" to "' + v + '"' + (changed ? ' on ' + changed + ' row' + (changed === 1 ? '' : 's') + '.' : '.');
+        devicesChanged();
+      }
+
+      // The Sheet's Devices tab is the list while connected; an empty tab is
+      // filled from this phone's list.
+      function applySheetDevices(list) {
+        const names = list.map(v => String(v == null ? '' : v).trim()).filter(Boolean);
+        if (names.length) {
+          if (JSON.stringify(names) !== JSON.stringify(devices)) {
+            devices = names;
+            editingDevice = -1;
+            devicesChanged();
+          }
+        } else if (devices.length && !('config/devices' in outbox)) {
+          queueWrite('config/devices', devices.slice());
+        }
       }
 
       function attachCellEditing(cell, field, row) {
@@ -756,7 +956,8 @@
           row.tag = newVal;
           cell.parentElement.dataset.tag = newVal;
         } else if (field === 'qr') {
-          row.qr = newVal;
+          row.qr = qrValue(newVal);
+          if (row.qr === QR_NF) cell.innerText = QR_NF;
         } else if (field === 'barcode') {
           if (newVal && newVal !== 'NOT FOUND' && mappedBarcodeSet.has(newVal)) {
             cell.innerHTML = row.barcode === 'NOT FOUND'
@@ -902,7 +1103,7 @@
         const add = (key, id) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(id); };
         for (const r of log) {
           if (r.tag) add('t:' + r.tag, r.id);
-          if (r.qr && r.qr !== 'NOT FOUND') add('q:' + normalizeInstall(r.qr), r.id);
+          if (!isQrNF(r.qr)) add('q:' + normalizeInstall(r.qr), r.id);
           if (r.barcode && r.barcode !== 'NOT FOUND') add('b:' + r.barcode, r.id);
         }
         const ids = new Set();
@@ -961,13 +1162,13 @@
           if (barcode === 'NOT FOUND') { beepFail(); toast('Not in CSV: ' + value, 'orange', 9000); return; }
         } else {
           barcode = value;
-          qr = csvIndex.byBarcode.get(value) || 'NOT FOUND';
+          qr = csvIndex.byBarcode.get(value) || QR_NF;
         }
         const top = log.reduce((m, r) => Math.max(m, r.order), 0);
         const row = { id: newRowId(), order: Math.max(Date.now(), top + 1), time: nowHHMMSS(), tag: tag, qr: qr, barcode: barcode };
         log.unshift(row);
         persistRow(row);
-        if (qr !== 'NOT FOUND') scannedSet.add(normalizeInstall(qr));
+        if (!isQrNF(qr)) scannedSet.add(normalizeInstall(qr));
         if (barcode !== 'NOT FOUND') mappedBarcodeSet.add(barcode);
         tagSet.add(tag);
         saveLog();
@@ -975,7 +1176,7 @@
         if (kind === 'qr') {
           toast('+ ' + tag + ' → ' + barcode, 'blue');
         } else {
-          if (qr === 'NOT FOUND') toast('+ ' + tag + ' (barcode, not in CSV)', 'purple');
+          if (isQrNF(qr)) toast('+ ' + tag + ' (barcode, not in CSV)', 'purple');
           else toast('+ ' + tag + ' ← ' + qr, 'purple');
         }
         beepSuccess();
@@ -1230,6 +1431,7 @@
         }
         resetBarcodeBuffer();
         $('placeTag').textContent = row.tag;
+        fillDeviceSelect($('placeDevice'), row.device || (devices.includes(lastDevice) ? lastDevice : ''));
         $('placeBanner').classList.remove('hidden');
         $('planViewer').classList.add('placing');
         $('planSection').scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -1252,6 +1454,8 @@
         row.plan = activePlan().name;
         row.x = round5(x);
         row.y = round5(y);
+        row.device = $('placeDevice').value;
+        setLastDevice(row.device);
         saveLog();
         persistRow(row);
         endPlacement();
@@ -1464,9 +1668,9 @@
         let skipped = 0;
         for (const r of (result.data || [])) {
           const tag = String(r.tag || '').trim();
-          const qr = String(r.qr || '').trim() || 'NOT FOUND';
+          const qr = qrValue(r.qr);
           const barcode = String(r.barcode || '').trim() || 'NOT FOUND';
-          const nqr = qr !== 'NOT FOUND' ? normalizeInstall(qr) : null;
+          const nqr = !isQrNF(qr) ? normalizeInstall(qr) : null;
           if (!tag || tags.has(tag) || (nqr && qrs.has(nqr)) || (barcode !== 'NOT FOUND' && bars.has(barcode))) {
             skipped++;
             continue;
@@ -1474,7 +1678,7 @@
           tags.add(tag);
           if (nqr) qrs.add(nqr);
           if (barcode !== 'NOT FOUND') bars.add(barcode);
-          const row = { id: newRowId() + rows.length.toString(36), order: 0, time: '', tag: tag, qr: qr, barcode: barcode };
+          const row = { id: newRowId() + rows.length.toString(36), order: 0, time: '', tag: tag, device: String(r.device || '').trim(), qr: qr, barcode: barcode };
           const pname = String(r.plan || '').trim();
           const x = parseFloat(r.x), y = parseFloat(r.y);
           if (pname && isFinite(x) && isFinite(y)) {
@@ -1500,6 +1704,7 @@
       function closeImportModal() { pendingImport = null; $('importModal').classList.add('hidden'); }
 
       function applyImport(imp) {
+        if (syncMode === 'sheet') return;
         if (placingRow) endPlacement();
         selectedTag = null;
         log.forEach(persistDelete);
@@ -1522,7 +1727,7 @@
       function saveOutbox() { try { localStorage.setItem(STORAGE_OUTBOX, JSON.stringify(outbox)); } catch (_) {} }
 
       function rowBody(row) {
-        const b = { id: row.id, order: row.order, time: row.time || '', tag: row.tag, qr: row.qr, barcode: row.barcode, updated: new Date().toISOString() };
+        const b = { id: row.id, order: row.order, time: row.time || '', tag: row.tag, device: row.device || '', qr: row.qr, barcode: row.barcode, updated: new Date().toISOString() };
         if (isPlaced(row)) { b.plan = row.plan; b.x = row.x; b.y = row.y; }
         return b;
       }
@@ -1590,7 +1795,7 @@
       function serverRow(d) {
         const r = {
           id: String(d.id || ''), order: Number(d.order) || 0, time: String(d.time || ''),
-          tag: String(d.tag || '').trim(), qr: String(d.qr || '').trim() || 'NOT FOUND',
+          tag: String(d.tag || '').trim(), device: String(d.device || '').trim(), qr: qrValue(d.qr),
           barcode: String(d.barcode || '').trim() || 'NOT FOUND',
         };
         const x = Number(d.x), y = Number(d.y);
@@ -1600,7 +1805,7 @@
 
       function busyEditing() {
         const a = document.activeElement;
-        return !!dragCtx || !!(a && a.classList && a.classList.contains('cell-edit'));
+        return !!dragCtx || !!(a && a.classList && (a.classList.contains('cell-edit') || a.classList.contains('dev-sel')));
       }
       function flushDeferredServer() {
         if (!deferredServer || busyEditing()) return;
@@ -1612,6 +1817,8 @@
       // The Sheet is the shared copy; unsent changes on this phone are laid on top.
       function applyServer(data) {
         if (data.reference && !('reference' in outbox)) applySheetReference(data.reference, data.refHash);
+        if (Array.isArray(data.devices)) applySheetDevices(data.devices);
+        if (typeof data.sheetName === 'string') setSheetName(data.sheetName);
         if (busyEditing()) { deferredServer = data; return; }
         const byId = new Map();
         for (const d of (data.rows || [])) { const r = serverRow(d); if (r.id && r.tag) byId.set(r.id, r); }
@@ -1630,8 +1837,15 @@
         renderLog();
       }
 
+      function resetRefHash() {
+        refHash = '';
+        try { localStorage.removeItem(STORAGE_REF_HASH); } catch (_) {}
+      }
+
+      // The phone mirrors the Sheet's Reference tab, including when it is empty.
       function applySheetReference(pairs, hash) {
-        if (Array.isArray(pairs) && pairs.length) {
+        if (Array.isArray(pairs) && !pairs.length) clearCsv();
+        else if (Array.isArray(pairs)) {
           const text = Papa.unparse({ fields: ['Install No.', 'Barcode'], data: pairs.map(p => [String(p[0] || ''), String(p[1] || '')]) });
           try { ingestCsvText(text, SHEET_REF_NAME, true); renderCsvStatus(); }
           catch (err) { toast('Reference tab error: ' + (err.message || err), 'red'); }
@@ -1654,6 +1868,13 @@
         } else if (syncOffline) { text = 'No signal: ' + ch + ' saved on this phone, will sync automatically'; cls = 'text-yellow-700'; }
         else text = 'Syncing ' + ch + '…';
         el.textContent = text;
+        // Synced: show the Sheet's title after the text, in bold.
+        if (text === 'Synced with Google Sheet' && sheetName) {
+          const b = document.createElement('span');
+          b.className = 'font-bold';
+          b.textContent = sheetName;
+          el.append(' ', b);
+        }
         el.className = 'text-xs ' + cls;
         el.classList.toggle('hidden', !text);
       }
@@ -1670,6 +1891,16 @@
           : syncErr || (syncOffline ? 'No signal. Will connect when you are back online.' : syncBusy ? 'Connecting…' : 'Not connected yet. Tap Sync now.');
         $('btnSyncNow').classList.toggle('hidden', syncMode !== 'sheet');
         $('btnSyncOff').classList.toggle('hidden', syncMode !== 'sheet');
+        // Clear History and Import Log would wipe or replace the shared Sheet for every phone,
+        // and the reference comes from the Sheet's Reference tab while connected.
+        const locked = syncMode === 'sheet';
+        ['btnImport', 'btnClearAll', 'btnLoadCsv', 'btnClearCsv'].forEach(id => {
+          const b = $(id);
+          b.disabled = locked;
+          b.title = locked ? 'Not available while connected to a Google Sheet. Disconnect this phone first.' : '';
+        });
+        renderCsvStatus();
+        if (optionsLockShown !== locked) { editingDevice = -1; renderOptions(); }
       }
 
       function connectSync(e) {
@@ -1682,9 +1913,13 @@
         }
         if (!token) { $('syncState').textContent = 'Enter the sync key you set in the script.'; return; }
         const sameSheet = syncMode === 'sheet' && syncCfg.url === url;
+        if (!sameSheet) setSheetName('');
         syncCfg = { url: url, token: token };
         try { localStorage.setItem(STORAGE_SYNC, JSON.stringify(syncCfg)); } catch (_) {}
         syncMode = 'sheet'; syncConnected = false; syncErr = '';
+        closeClearModal(); closeImportModal(); closeClearCsvModal();
+        resetRefHash();  // always pull the Sheet's Reference tab on connect
+        renderSync();
         // First connect (or a different Sheet): send everything already on this phone.
         if (!sameSheet) log.forEach(persistRow);
         $('syncState').textContent = 'Testing…';
@@ -1696,6 +1931,8 @@
         try { localStorage.removeItem(STORAGE_SYNC); } catch (_) {}
         outbox = {}; saveOutbox();
         syncMode = 'local'; syncConnected = false; syncErr = '';
+        resetRefHash();
+        setSheetName('');
         clearTimeout(pushT); clearTimeout(retryT);
         updateSyncStatus();
         renderSync();
@@ -1793,11 +2030,11 @@
       }
 
       function buildCsvText(rows) {
-        const lines = ['Tag,QR,Barcode,Plan,X,Y'];
+        const lines = ['Tag,Device,QR,Barcode,Plan,X,Y'];
         for (const r of rows) {
           const pname = isPlaced(r) ? String(r.plan) : '';
           lines.push([
-            r.tag, r.qr, r.barcode, pname,
+            r.tag, r.device || '', r.qr, r.barcode, pname,
             pname ? (r.x * 100).toFixed(2) : '',
             pname ? (r.y * 100).toFixed(2) : '',
           ].map(csvQuote).join(','));
@@ -1843,9 +2080,10 @@
         if (ok) toast('Downloaded ' + log.length + ' row' + (log.length === 1 ? '' : 's'), 'green');
       }
 
-      function openClearModal() { $('clearModal').classList.remove('hidden'); }
+      function openClearModal() { if (syncMode === 'sheet') return; $('clearModal').classList.remove('hidden'); }
       function closeClearModal() { $('clearModal').classList.add('hidden'); }
       function doClearAll() {
+        if (syncMode === 'sheet') return;
         if (placingRow) endPlacement();
         selectedTag = null;
         log.forEach(persistDelete);
@@ -1859,9 +2097,10 @@
         toast('Scan log cleared', 'orange');
       }
 
-      function openClearCsvModal() { $('clearCsvModal').classList.remove('hidden'); }
+      function openClearCsvModal() { if (syncMode === 'sheet') return; $('clearCsvModal').classList.remove('hidden'); }
       function closeClearCsvModal() { $('clearCsvModal').classList.add('hidden'); }
       function doClearCsv() {
+        if (syncMode === 'sheet') return;
         clearCsv();
         closeClearCsvModal();
         toast('CSV cleared', 'orange');
@@ -1919,21 +2158,17 @@
           renderModeUI();
         });
 
-        $('btnLoadCsv').addEventListener('click', () => $('csvFile').click());
+        $('btnLoadCsv').addEventListener('click', () => { if (syncMode !== 'sheet') $('csvFile').click(); });
         $('csvFile').addEventListener('change', (e) => {
           const file = e.target.files && e.target.files[0];
-          if (!file) return;
+          if (!file || syncMode === 'sheet') { e.target.value = ''; return; }
           const reader = new FileReader();
           reader.onload = () => {
+            if (syncMode === 'sheet') return;
             try {
-              const pairs = ingestCsvText(String(reader.result || ''), file.name, true);
+              ingestCsvText(String(reader.result || ''), file.name, true);
               renderCsvStatus();
-              if (syncMode === 'sheet') {
-                queueWrite('reference', pairs);
-                toast('Loaded ' + csvIndex.count + ' records — sending to the Sheet Reference tab', 'green');
-              } else {
-                toast('Loaded ' + csvIndex.count + ' records from ' + file.name, 'green');
-              }
+              toast('Loaded ' + csvIndex.count + ' records from ' + file.name, 'green');
             } catch (err) {
               toast('CSV error: ' + (err.message || err), 'red');
             }
@@ -1989,6 +2224,42 @@
           localStorage.setItem(STORAGE_PLACE_AFTER_SCAN, placeAfterScan ? '1' : '0');
         });
         $('btnPlaceSkip').addEventListener('click', endPlacement);
+
+        // Options: device list
+        $('optDevices').addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b || b.disabled || syncMode === 'sheet') return;
+          const i = +b.dataset.i, a = b.dataset.a;
+          $('optMsg').textContent = '';
+          if (a === 'edit') { editingDevice = i; renderOptions(); return; }
+          if (a === 'cancel') { editingDevice = -1; renderOptions(); return; }
+          if (a === 'save') { renameDevice(i, b.parentElement.querySelector('.dev-ren').value.trim()); return; }
+          if (a === 'del') devices.splice(i, 1);
+          else {
+            const j = a === 'up' ? i - 1 : i + 1;
+            if (j < 0 || j >= devices.length) return;
+            [devices[i], devices[j]] = [devices[j], devices[i]];
+          }
+          editingDevice = -1;
+          devicesChanged();
+        });
+        $('optDevices').addEventListener('keydown', (e) => {
+          if (!e.target.classList.contains('dev-ren')) return;
+          if (e.key === 'Enter') { e.preventDefault(); e.target.parentElement.querySelector('[data-a=save]').click(); }
+          if (e.key === 'Escape') { editingDevice = -1; renderOptions(); }
+        });
+        $('optAdd').addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (syncMode === 'sheet') return;
+          const inp = $('optNew'), v = inp.value.trim();
+          if (!v) return;
+          if (devices.some(o => o.toLowerCase() === v.toLowerCase())) { $('optMsg').textContent = '"' + v + '" is already in the list.'; return; }
+          devices.push(v);
+          inp.value = '';
+          $('optMsg').textContent = 'Added "' + v + '".';
+          devicesChanged();
+          inp.focus();
+        });
         wirePlanViewer();
 
         $('btnDeletePlan').addEventListener('click', openDeletePlanModal);
@@ -2009,11 +2280,11 @@
         });
 
         // Log re-import
-        $('btnImport').addEventListener('click', () => $('importFile').click());
+        $('btnImport').addEventListener('click', () => { if (syncMode !== 'sheet') $('importFile').click(); });
         $('importFile').addEventListener('change', (e) => {
           const file = e.target.files && e.target.files[0];
           e.target.value = '';
-          if (!file) return;
+          if (!file || syncMode === 'sheet') return;
           const reader = new FileReader();
           reader.onload = () => {
             let imp;
@@ -2063,6 +2334,7 @@
       wire();
       renderConfigInputs();
       renderCsvStatus();
+      renderOptions();
       renderModeUI();
       renderLog();
       updateSyncStatus();

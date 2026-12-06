@@ -9,16 +9,21 @@
  * Tabs it creates and uses:
  *   Scan Log   – one row per scanned item (the app reads and writes this one)
  *   Reference  – Install No. / Barcode lookup table shared by every phone.
- *                Edit it here, or load a CSV in the app to replace it.
+ *                Edit it here, or use Scanner > Load Reference CSV.
+ *   Devices    – the device names offered when a pin is dropped (one per row,
+ *                under a "Device" header). Edit them here; phones update on
+ *                their next sync. An empty tab is filled from the first phone.
  *   Deleted    – a copy of every row removed in the app, with the time it was removed
  *
  * All cells are written as plain text so Sheets doesn't turn 00123 into 123
  * or 14:32:01 into a time.
  */
 
-var LOG_HEADERS = ['Tag', 'QR (Install No)', 'Barcode', 'Plan', 'X %', 'Y %', 'Time', 'Updated', 'Row ID', 'Order'];
+var LOG_HEADERS = ['Tag', 'Device', 'QR (Install No)', 'Barcode', 'Plan', 'X %', 'Y %', 'Time', 'Updated', 'Row ID', 'Order'];
 var REF_HEADERS = ['Install No.', 'Barcode'];
-var C = { tag: 0, qr: 1, barcode: 2, plan: 3, x: 4, y: 5, time: 6, updated: 7, id: 8, order: 9 };
+var C = { tag: 0, device: 1, qr: 2, barcode: 3, plan: 4, x: 5, y: 6, time: 7, updated: 8, id: 9, order: 10 };
+var DEV_HEADERS = ['Device'];
+var MAX_DEVICES = 200;
 var MAX_REF = 50000;
 
 function doGet(e) {
@@ -70,8 +75,22 @@ function sheet_(name, headers) {
     sh.getRange(1, 1, sh.getMaxRows(), headers.length).setNumberFormat('@');
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
     sh.setFrozenRows(1);
+  } else if (headers.indexOf('Device') >= 0 && headers.indexOf('Tag') >= 0) {
+    addDeviceColumn_(sh, headers.indexOf('Tag'));
   }
   return sh;
+}
+
+// Sheets made before the Device column existed: insert it after Tag, so the
+// old data stays under the right headers.
+function addDeviceColumn_(sh, tagIdx) {
+  var cols = sh.getLastColumn();
+  if (cols < 1) return;
+  var head = sh.getRange(1, 1, 1, cols).getValues()[0].map(function (h) { return String(h).trim(); });
+  if (head.indexOf('Device') >= 0 || head[tagIdx] !== 'Tag') return;
+  sh.insertColumnAfter(tagIdx + 1);
+  sh.getRange(1, tagIdx + 2, sh.getMaxRows(), 1).setNumberFormat('@');
+  sh.getRange(1, tagIdx + 2).setValue('Device').setFontWeight('bold');
 }
 
 // Formula-injection guard on write; undone on read.
@@ -91,7 +110,7 @@ function pct_(f) { return (Math.max(0, Math.min(1, Number(f))) * 100).toFixed(3)
 function logRow_(id, b) {
   var placed = b.plan && typeof b.x === 'number' && typeof b.y === 'number' && isFinite(b.x) && isFinite(b.y);
   return [
-    String(b.tag || '').slice(0, 100), String(b.qr || '').slice(0, 200), String(b.barcode || '').slice(0, 200),
+    String(b.tag || '').slice(0, 100), String(b.device || '').slice(0, 100), String(b.qr || '').slice(0, 200), String(b.barcode || '').slice(0, 200),
     placed ? String(b.plan).slice(0, 60) : '', placed ? pct_(b.x) : '', placed ? pct_(b.y) : '',
     String(b.time || '').slice(0, 20), String(b.updated || '').slice(0, 40) || new Date().toISOString(),
     id, String(Number(b.order) || 0)
@@ -122,6 +141,7 @@ function applyOps_(ops) {
   ops.forEach(function (op) {
     var path = String(op && op.path || '');
     if (path === 'reference') { writeReference_(op.body); return; }
+    if (path === 'config/devices') { writeDevices_(op.body); return; }
     var m = path.match(/^rows\/([A-Za-z0-9_-]{1,40})$/);
     if (!m) return;
     var id = m[1], i = byId[id];
@@ -176,6 +196,30 @@ function readReference_() {
   return out;
 }
 
+function readDevices_() {
+  var sh = sheet_('Devices', DEV_HEADERS);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var seen = {}, out = [];
+  sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r) {
+    var v = raw_(r[0]).trim();
+    if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; out.push(v); }
+  });
+  return out.slice(0, MAX_DEVICES);
+}
+
+// Only fills an empty Devices tab (a phone seeding it); names edited in the
+// Sheet are never overwritten from a phone.
+function writeDevices_(list) {
+  if (!Array.isArray(list) || readDevices_().length) return;
+  var seen = {}, rows = [];
+  list.slice(0, MAX_DEVICES).forEach(function (v) {
+    v = String(v == null ? '' : v).trim().slice(0, 100);
+    if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; rows.push([v]); }
+  });
+  writeRows_(sheet_('Devices', DEV_HEADERS), 2, rows, 1);
+}
+
 function hash_(value) {
   var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(value), Utilities.Charset.UTF_8);
   return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
@@ -189,7 +233,7 @@ function readAll_(clientRefHash) {
     var id = r[C.id].trim(), tag = r[C.tag].trim();
     if (!id || !tag) return;
     var row = {
-      id: id, order: Number(r[C.order]) || 0, tag: tag, qr: r[C.qr], barcode: r[C.barcode],
+      id: id, order: Number(r[C.order]) || 0, tag: tag, device: r[C.device].trim(), qr: r[C.qr], barcode: r[C.barcode],
       time: r[C.time], updated: r[C.updated]
     };
     var plan = r[C.plan].trim(), x = parseFloat(r[C.x]), y = parseFloat(r[C.y]);
@@ -198,7 +242,154 @@ function readAll_(clientRefHash) {
   });
   var ref = readReference_();
   var h = hash_(ref);
-  var out = { rows: rows, refHash: h, serverTime: new Date().toISOString() };
+  var out = {
+    rows: rows, devices: readDevices_(), refHash: h, serverTime: new Date().toISOString(),
+    sheetName: SpreadsheetApp.getActiveSpreadsheet().getName()  // shown on phones next to "Synced"
+  };
   if (String(clientRefHash || '') !== h) out.reference = ref;
   return out;
+}
+
+/* ---------- Loading CSV files from the Sheet (Scanner menu) ---------- */
+// Reload the Sheet after pasting this script to see the Scanner menu.
+// Phones pick up the result on their next sync (within about 30 seconds).
+
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('Scanner')
+    .addItem('Load Reference CSV…', 'showRefUpload')
+    .addItem('Load Scan Log CSV…', 'showLogUpload')
+    .addToUi();
+}
+
+function showRefUpload() { showUpload_('reference', 'Load Reference CSV'); }
+function showLogUpload() { showUpload_('log', 'Load Scan Log CSV'); }
+
+function showUpload_(kind, title) {
+  var isLog = kind === 'log';
+  var html = '<!DOCTYPE html><html><head><base target="_top"><style>' +
+    'body{font-family:Arial,sans-serif;font-size:14px;margin:0;padding:4px}p{margin:0 0 10px}' +
+    'label{display:block;margin:6px 0}button{margin-top:12px;padding:6px 14px;font-size:14px}' +
+    '#msg{margin-top:12px;white-space:pre-wrap}.err{color:#b91c1c}.ok{color:#15803d}' +
+    '</style></head><body>' +
+    (isLog
+      ? '<p>Choose a scan log CSV, in the format the app exports (Tag, Device, QR, Barcode, Plan, X, Y). Only Tag is required; files without a Device column load with Device blank.</p>' +
+        '<label><input type="radio" name="mode" value="add" checked> Add to the existing rows. Rows whose Tag, QR or Barcode is already in the log are skipped.</label>' +
+        '<label><input type="radio" name="mode" value="replace"> Replace all rows. The old rows are copied to the Deleted tab.</label>'
+      : '<p>Choose a reference CSV with Install No. and Barcode columns. It replaces the Reference tab.</p>') +
+    '<input type="file" id="file" accept=".csv,text/csv">' +
+    '<div><button id="go">Load</button> <button id="close">Close</button></div>' +
+    '<div id="msg"></div>' +
+    '<script>' +
+    'var KIND=' + JSON.stringify(kind) + ';' +
+    'var msg=document.getElementById("msg"),go=document.getElementById("go");' +
+    'function show(t,c){msg.textContent=t;msg.className=c||"";}' +
+    'document.getElementById("close").onclick=function(){google.script.host.close();};' +
+    'go.onclick=function(){' +
+    ' var f=document.getElementById("file").files[0];' +
+    ' if(!f){show("Choose a CSV file first.","err");return;}' +
+    ' go.disabled=true;show("Loading…");' +
+    ' var r=new FileReader();' +
+    ' r.onerror=function(){go.disabled=false;show("Could not read the file.","err");};' +
+    ' r.onload=function(){' +
+    '  var run=google.script.run' +
+    '   .withSuccessHandler(function(m){go.disabled=false;show(m,"ok");})' +
+    '   .withFailureHandler(function(e){go.disabled=false;show(String(e&&e.message||e),"err");});' +
+    '  if(KIND==="log")run.importScanLogCsv(String(r.result||""),document.querySelector("input[name=mode]:checked").value);' +
+    '  else run.importReferenceCsv(String(r.result||""));' +
+    ' };' +
+    ' r.readAsText(f);' +
+    '};' +
+    '</script></body></html>';
+  SpreadsheetApp.getUi().showModalDialog(
+    HtmlService.createHtmlOutput(html).setWidth(460).setHeight(isLog ? 300 : 200), title);
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+// Parse CSV text; headers are lower-cased with punctuation and spaces removed.
+function csvTable_(text) {
+  var rows = Utilities.parseCsv(String(text || '').replace(/^﻿/, ''));
+  if (!rows.length) throw new Error('The file is empty');
+  var head = rows[0].map(function (h) { return String(h).toLowerCase().replace(/[^a-z]/g, ''); });
+  return { head: head, rows: rows.slice(1) };
+}
+function col_(head, names) {
+  for (var i = 0; i < names.length; i++) { var j = head.indexOf(names[i]); if (j >= 0) return j; }
+  return -1;
+}
+function cell_(r, i) { return i < 0 || r[i] == null ? '' : String(r[i]).trim(); }
+function normInstall_(v) {
+  var s = String(v == null ? '' : v).trim();
+  return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s;
+}
+
+// Called from the upload dialog: replaces the Reference tab.
+function importReferenceCsv(text) {
+  var t = csvTable_(text);
+  var ci = col_(t.head, ['installno', 'installnumber']), cb = col_(t.head, ['barcode']);
+  if (ci < 0 || cb < 0) throw new Error('The CSV needs "Install No." and "Barcode" columns');
+  var pairs = t.rows.map(function (r) { return [cell_(r, ci), cell_(r, cb)]; })
+    .filter(function (p) { return p[0] || p[1]; });
+  withLock_(function () { writeReference_(pairs); });
+  var n = Math.min(pairs.length, MAX_REF);
+  return 'Loaded ' + n + ' reference record' + (n === 1 ? '' : 's') +
+    (pairs.length > MAX_REF ? ' (only the first ' + MAX_REF + ')' : '') + '. Phones update within 30 seconds.';
+}
+
+// Called from the upload dialog: adds to, or replaces, the Scan Log.
+function importScanLogCsv(text, mode) {
+  var replace = mode === 'replace';
+  var t = csvTable_(text);
+  var ct = col_(t.head, ['tag']), cq = col_(t.head, ['qr', 'qrinstallno']), cb = col_(t.head, ['barcode']);
+  var cd = col_(t.head, ['device']), cp = col_(t.head, ['plan']), cx = col_(t.head, ['x']), cy = col_(t.head, ['y']);
+  if (ct < 0) throw new Error('The CSV needs a "Tag" column');
+
+  return withLock_(function () {
+    var existing = readLog_(sheet_('Scan Log', LOG_HEADERS));
+    var tags = {}, qrs = {}, bars = {}, ops = [], minOrder = Infinity, removed = 0;
+    function remember(tag, qr, bar) {
+      if (tag) tags[tag] = 1;
+      if (qr && qr !== 'NF' && qr !== 'NOT FOUND') qrs[normInstall_(qr)] = 1;
+      if (bar && bar !== 'NOT FOUND') bars[bar] = 1;
+    }
+    existing.forEach(function (r) {
+      var id = r[C.id].trim();
+      if (replace) {
+        if (/^[A-Za-z0-9_-]{1,40}$/.test(id)) { ops.push({ path: 'rows/' + id, body: null }); removed++; }
+        return;
+      }
+      remember(r[C.tag].trim(), r[C.qr].trim(), r[C.barcode].trim());
+      var o = Number(r[C.order]);
+      if (isFinite(o)) minOrder = Math.min(minOrder, o);
+    });
+
+    var base = replace || !isFinite(minOrder) ? Date.now() : minOrder - 1;
+    var stamp = Date.now().toString(36), now = new Date().toISOString();
+    var added = 0, skipped = 0;
+    t.rows.forEach(function (r) {
+      if (!r.some(function (v) { return String(v).trim(); })) return; // blank line
+      var tag = cell_(r, ct);
+      var qr = cell_(r, cq), bar = cell_(r, cb) || 'NOT FOUND';
+      if (!qr || qr === 'NOT FOUND') qr = 'NF';  // QR placeholder (barcode with no Install No)
+      var nq = qr !== 'NF' ? normInstall_(qr) : '';
+      if (!tag || tags[tag] || (nq && qrs[nq]) || (bar !== 'NOT FOUND' && bars[bar])) { skipped++; return; }
+      remember(tag, qr, bar);
+      var body = { tag: tag, device: cell_(r, cd), qr: qr, barcode: bar, time: '', updated: now, order: base - added };
+      var plan = cell_(r, cp), x = parseFloat(cell_(r, cx)), y = parseFloat(cell_(r, cy));
+      if (plan && isFinite(x) && isFinite(y)) { body.plan = plan; body.x = x / 100; body.y = y / 100; }
+      var id = 'r' + stamp + Math.random().toString(36).slice(2, 6) + added.toString(36);
+      ops.push({ path: 'rows/' + id, body: body });
+      added++;
+    });
+
+    applyOps_(ops);
+    return 'Loaded ' + added + ' row' + (added === 1 ? '' : 's') +
+      (skipped ? ' (' + skipped + ' skipped: blank or duplicate Tag, QR or Barcode)' : '') +
+      (replace ? '. ' + removed + ' old row' + (removed === 1 ? '' : 's') + ' copied to the Deleted tab' : '') +
+      '. Phones update within 30 seconds.';
+  });
 }
