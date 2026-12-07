@@ -44,6 +44,7 @@
     .drop-below { box-shadow: 0 2px 0 0 #3b82f6 inset; }
     #planViewer { position: relative; overflow: hidden; height: 60vh; min-height: 260px; touch-action: none; background: #f3f4f6; border-radius: 0.5rem; user-select: none; -webkit-user-select: none; }
     #planViewer.placing { outline: 3px solid #f59e0b; outline-offset: -3px; cursor: crosshair; }
+    #planViewer.placing.drop { outline-color: #16a34a; }
     #planStage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     #planStage img { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
     .pin { position: absolute; width: 14px; height: 14px; border-radius: 9999px; background: #dc2626; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
@@ -126,13 +127,18 @@
           <input id="cfgPlanMode" type="checkbox" class="rounded">
           <span>Plan mode</span>
         </label>
+        <label class="flex items-center gap-1.5 text-sm cursor-pointer select-none" title="Readies each row in the Scan Log that has no pin yet, one after another, for you to tap onto the plan">
+          <input id="cfgDropMode" type="checkbox" class="rounded">
+          <span>Drop mode</span>
+        </label>
         <button id="btnPlanFit" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 hidden">Fit</button>
         <span id="planUnplaced" class="text-xs text-gray-500"></span>
       </div>
       <div id="placeBanner" class="hidden flex flex-wrap items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
-        <span>Tap the plan to place <span id="placeTag" class="mono font-semibold"></span></span>
+        <span id="placeMsg">Tap the plan to place <span id="placeTag" class="mono font-semibold"></span></span>
+        <span id="placeDone" class="hidden">All rows are placed</span>
         <input id="placeTagInput" type="text" maxlength="40" placeholder="Tag (optional)" aria-label="Tag for the next pin (optional)" class="hidden mono w-32 rounded border-gray-300 px-2 py-0.5 text-sm">
-        <label class="flex items-center gap-1">
+        <label id="placeDeviceWrap" class="flex items-center gap-1">
           <span>Device</span>
           <select id="placeDevice" class="rounded border-gray-300 text-sm py-0.5 pl-2 pr-7"></select>
         </label>
@@ -320,6 +326,10 @@
       const STORAGE_PLACE_AFTER_SCAN = 'qrtag_place_after_scan';
       const STORAGE_PLAN_MODE = 'qrtag_plan_mode';
       let planMode = false;   // each tap on the plan adds a new row (no scan)
+      const STORAGE_DROP_MODE = 'qrtag_drop_mode';
+      let dropMode = false;   // readies each unplaced log row in turn
+      let dropSkipped = new Set();
+      let placingKind = '';   // 'scan' | 'button' | 'drop'
       const SCAN_COOLDOWN_MS = 1500;
       const DELETE_CONFIRM_MS = 3000;
       const REQUIRED_READS = 2;
@@ -434,6 +444,7 @@
         } catch (_) {}
         placeAfterScan = localStorage.getItem(STORAGE_PLACE_AFTER_SCAN) !== '0';
         planMode = localStorage.getItem(STORAGE_PLAN_MODE) === '1';
+        dropMode = !planMode && localStorage.getItem(STORAGE_DROP_MODE) === '1';
         activePlanId = localStorage.getItem(STORAGE_ACTIVE_PLAN);
         const csvText = localStorage.getItem(STORAGE_CSV_TEXT);
         const csvName = localStorage.getItem(STORAGE_CSV_NAME);
@@ -1189,7 +1200,7 @@
         }
         beepSuccess();
         if (navigator.vibrate) { try { navigator.vibrate(50); } catch (_) {} }
-        if (placeAfterScan && activePlan()) startPlacement(row, true);
+        if (placeAfterScan && activePlan()) startPlacement(row, true, 'scan');
       }
 
       // ---------- Site plans: storage ----------
@@ -1431,27 +1442,55 @@
       }
 
       // ---------- Site plans: placement ----------
-      function startPlacement(row, fromScan) {
+      function startPlacement(row, fromScan, kind) {
         placingRow = row;
+        placingKind = kind || 'button';
+        const drop = placingKind === 'drop';
         returnToScanner = !!fromScan;
-        // Pause the camera so a second scan can't land mid-placement.
-        if (scannerRunning && !scannerPaused) {
+        // Pause the camera so a second scan can't land mid-placement
+        // (not in Drop mode, where scanning carries on).
+        if (!drop && scannerRunning && !scannerPaused) {
           try { qrInstance.pause(true); scannerPaused = true; } catch (_) {}
         }
-        resetBarcodeBuffer();
+        if (!drop) resetBarcodeBuffer();
         $('placeTag').textContent = row.tag;
+        showBanner(true, drop ? 'green' : 'yellow');
         $('placeTagInput').classList.add('hidden');
         $('btnPlaceSkip').classList.remove('hidden');
         fillDeviceSelect($('placeDevice'), row.device || (devices.includes(lastDevice) ? lastDevice : ''));
-        $('placeBanner').classList.remove('hidden');
         $('planViewer').classList.add('placing');
-        $('planSection').scrollIntoView({ block: 'start', behavior: 'smooth' });
+        $('planViewer').classList.toggle('drop', drop);
+        if (drop) flashRow(row.id);
+        else $('planSection').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+
+      // Banner layout: the "Tap the plan to place …" message (or "All rows
+      // are placed") in yellow, or green for Drop mode.
+      function showBanner(tapMsg, color) {
+        const b = $('placeBanner');
+        b.classList.remove('hidden');
+        const green = color === 'green';
+        b.classList.toggle('bg-green-100', green);
+        b.classList.toggle('text-green-900', green);
+        b.classList.toggle('bg-yellow-100', !green);
+        b.classList.toggle('text-yellow-900', !green);
+        $('placeMsg').classList.toggle('hidden', !tapMsg);
+        $('placeDone').classList.toggle('hidden', tapMsg);
+        $('placeDeviceWrap').classList.toggle('hidden', !tapMsg);
+      }
+
+      function flashRow(id) {
+        const tr = Array.from($('logBody').children).find(t => t.dataset.id === id);
+        if (!tr) return;
+        tr.classList.add('row-flash');
+        setTimeout(() => tr.classList.remove('row-flash'), 1500);
       }
 
       function endPlacement() {
         placingRow = null;
+        placingKind = '';
         $('placeBanner').classList.add('hidden');
-        $('planViewer').classList.remove('placing');
+        $('planViewer').classList.remove('placing', 'drop');
         if (scannerPaused) {
           scannerPaused = false;
           if (scannerRunning) { try { qrInstance.resume(); } catch (_) {} }
@@ -1463,12 +1502,29 @@
 
       // Plan mode: the banner stays up while no scanned row is waiting, and
       // each tap on the plan adds a new row.
+      // Drop mode: the first unplaced row in the log (top to bottom) is
+      // readied; once it's placed or skipped, the next one is.
       function renderPlanModeBanner() {
-        if (placingRow) return;   // a scanned row's placement owns the banner
+        if (placingRow) {
+          // A Drop-mode row stops waiting if Drop mode is turned off or the plan goes.
+          if (placingKind === 'drop' && (!dropMode || !activePlan())) endPlacement();
+          return;   // otherwise the waiting row owns the banner
+        }
+        if (dropMode && activePlan()) {
+          const next = log.find(r => !isPlaced(r) && !dropSkipped.has(r.id));
+          if (next) { startPlacement(next, false, 'drop'); return; }
+          showBanner(false, 'green');
+          $('placeTagInput').classList.add('hidden');
+          $('btnPlaceSkip').classList.add('hidden');
+          $('planViewer').classList.remove('placing', 'drop');
+          return;
+        }
         const on = planMode && !!activePlan();
         $('placeBanner').classList.toggle('hidden', !on);
         $('planViewer').classList.toggle('placing', on);
+        $('planViewer').classList.remove('drop');
         if (!on) return;
+        showBanner(true, 'yellow');
         const typed = $('placeTagInput').value.trim();
         $('placeTag').textContent = typed || nextTagId();
         $('placeTagInput').classList.remove('hidden');
@@ -1517,7 +1573,7 @@
         const own = isPlaced(row) ? planByName(row.plan) : null;
         if (own && own.id !== activePlanId) setActivePlan(own.id);
         selectTag(row.tag, false);
-        startPlacement(row, false);
+        startPlacement(row, false, 'button');
       }
 
       function onPlanTap(pt, target) {
@@ -2272,11 +2328,34 @@
           placeAfterScan = e.target.checked;
           localStorage.setItem(STORAGE_PLACE_AFTER_SCAN, placeAfterScan ? '1' : '0');
         });
-        $('btnPlaceSkip').addEventListener('click', endPlacement);
+        $('btnPlaceSkip').addEventListener('click', () => {
+          if (placingRow && placingKind === 'drop') dropSkipped.add(placingRow.id);
+          endPlacement();
+        });
         $('cfgPlanMode').checked = planMode;
+        $('cfgDropMode').checked = dropMode;
+        $('cfgDropMode').addEventListener('change', (e) => {
+          dropMode = e.target.checked;
+          dropSkipped = new Set();
+          localStorage.setItem(STORAGE_DROP_MODE, dropMode ? '1' : '0');
+          if (dropMode && planMode) {
+            planMode = false;
+            $('cfgPlanMode').checked = false;
+            localStorage.setItem(STORAGE_PLAN_MODE, '0');
+          }
+          if (dropMode && !activePlan()) toast('Add a site plan first', 'orange');
+          if (dropMode && selectedTag) selectTag(null);
+          renderPlanModeBanner();
+        });
         $('cfgPlanMode').addEventListener('change', (e) => {
           planMode = e.target.checked;
           localStorage.setItem(STORAGE_PLAN_MODE, planMode ? '1' : '0');
+          if (planMode && dropMode) {
+            dropMode = false;
+            dropSkipped = new Set();
+            $('cfgDropMode').checked = false;
+            localStorage.setItem(STORAGE_DROP_MODE, '0');
+          }
           if (planMode && !activePlan()) toast('Add a site plan first', 'orange');
           if (planMode && selectedTag) selectTag(null);
           renderPlanModeBanner();
