@@ -153,7 +153,7 @@ Plan images are stored in **IndexedDB** (database `qrtag`, store `plans`: `{ id,
 - Outside placement, tapping a pin highlights it and scrolls/flashes its log row
 - An `N unplaced` / `All placed` counter sits next to the toggle
 - **Options section (device names):** a list of device names with Edit (rename), ↑/↓ (reorder), × (remove) and an Add field, ported from device-tracker's Options page. Names are unique case-insensitively. Renaming updates every row using the old name; removing doesn't change existing rows. Stored in `qrtag_devices` (defaults: T-Rex Connect, DualAutogate, Radar X Connect, LP Protecta, Lumnia Fly Light, Gateway). While connected to a Google Sheet the list comes from the Sheet's **Devices** tab and the section is greyed out (§10)
-- **Download PNG** renders the active plan at full stored resolution with pins and Tag labels drawn on, saved as `plan_<name>_YYYY-MM-DD.png` (same save-dialog/fallback mechanism as §5)
+- **Download PNG** renders the active plan at full stored resolution with pins and Tag labels drawn on at the size they appear on screen at the current zoom (zoomed out = larger pins relative to the plan, zoomed in = smaller), saved as `plan_<name>_YYYY-MM-DD.png` (same save-dialog/fallback mechanism as §5)
 
 ### 10. Google Sheet sync (optional)
 

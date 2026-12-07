@@ -1668,28 +1668,33 @@
           c.width = p.w; c.height = p.h;
           const ctx = c.getContext('2d');
           ctx.drawImage(loaded.img, 0, 0, p.w, p.h);
-          const r = Math.max(6, Math.round(Math.max(p.w, p.h) / 250));
-          const font = Math.round(r * 1.8);
+          // Pins keep a fixed on-screen size, so their size relative to the plan
+          // depends on the zoom. k converts screen px to plan px at the current
+          // zoom, making the PNG match what is on screen (see .pin/.pin-label CSS).
+          const k = 1 / (view.s || fitScale());
+          const font = 11 * k, pad = 3 * k, boxH = 16 * k, rad = 3 * k;
           ctx.font = '600 ' + font + 'px "JetBrains Mono", monospace';
           ctx.textBaseline = 'middle';
-          ctx.lineJoin = 'round';
           let n = 0;
           for (const row of log) {
             if (!onPlan(row, p)) continue;
             const x = row.x * p.w, y = row.y * p.h;
             ctx.beginPath();
-            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.arc(x, y, 6 * k, 0, Math.PI * 2);
             ctx.fillStyle = '#dc2626';
             ctx.fill();
-            ctx.lineWidth = Math.max(2, r / 3);
+            ctx.lineWidth = 2 * k;
             ctx.strokeStyle = '#ffffff';
             ctx.stroke();
-            const lx = x + r * 1.6;
-            ctx.lineWidth = Math.max(3, font / 4);
-            ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-            ctx.strokeText(row.tag, lx, y);
+            const lx = x + 7 * k, ly = y - 3 * k;
+            const w = ctx.measureText(row.tag).width + pad * 2;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(lx, ly - boxH / 2, w, boxH, rad);
+            else ctx.rect(lx, ly - boxH / 2, w, boxH);
+            ctx.fillStyle = 'rgba(255,255,255,0.85)';
+            ctx.fill();
             ctx.fillStyle = '#111827';
-            ctx.fillText(row.tag, lx, y);
+            ctx.fillText(row.tag, lx + pad, ly);
             n++;
           }
           const blob = await canvasToBlob(c, 'image/png');
