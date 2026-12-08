@@ -11,8 +11,11 @@
  *   Reference  – Install No. / Barcode lookup table shared by every phone.
  *                Edit it here, or use Scanner > Load Reference CSV.
  *   Devices    – the device names offered when a pin is dropped (one per row,
- *                under a "Device" header). Edit them here; phones update on
- *                their next sync. An empty tab is filled from the first phone.
+ *                under a "Device" header), with each device's pin Colour
+ *                (Red, Orange, Yellow, Green, Teal, Blue, Purple, Pink, Brown,
+ *                Black, or a #hex code) and Shape (Circle, Square, Triangle,
+ *                Diamond, Star). Edit them here; phones update on their next
+ *                sync. An empty tab is filled from the first phone.
  *   Deleted    – a copy of every row removed in the app, with the time it was removed
  *
  * All cells are written as plain text so Sheets doesn't turn 00123 into 123
@@ -22,7 +25,9 @@
 var LOG_HEADERS = ['Tag', 'Device', 'QR (Install No)', 'Barcode', 'Plan', 'X %', 'Y %', 'Time', 'Updated', 'Row ID', 'Order'];
 var REF_HEADERS = ['Install No.', 'Barcode'];
 var C = { tag: 0, device: 1, qr: 2, barcode: 3, plan: 4, x: 5, y: 6, time: 7, updated: 8, id: 9, order: 10 };
-var DEV_HEADERS = ['Device'];
+var DEV_HEADERS = ['Device', 'Colour', 'Shape'];
+var PIN_COLOURS = ['Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink', 'Brown', 'Black'];
+var PIN_SHAPES = ['Circle', 'Square', 'Triangle', 'Diamond', 'Star'];
 var MAX_DEVICES = 200;
 var MAX_REF = 50000;
 
@@ -142,6 +147,7 @@ function applyOps_(ops) {
     var path = String(op && op.path || '');
     if (path === 'reference') { writeReference_(op.body); return; }
     if (path === 'config/devices') { writeDevices_(op.body); return; }
+    if (path === 'config/deviceStyles') { writeDeviceStyles_(op.body); return; }
     var m = path.match(/^rows\/([A-Za-z0-9_-]{1,40})$/);
     if (!m) return;
     var id = m[1], i = byId[id];
@@ -196,16 +202,48 @@ function readReference_() {
   return out;
 }
 
-function readDevices_() {
+// The Devices tab, with the Colour and Shape columns added to older tabs and
+// dropdowns on them (other values such as #hex codes are still allowed).
+function devicesSheet_() {
   var sh = sheet_('Devices', DEV_HEADERS);
+  var head = sh.getRange(1, 1, 1, DEV_HEADERS.length).getValues()[0];
+  if (String(head[1]).trim() === '' || String(head[2]).trim() === '') {
+    sh.getRange(1, 2, 1, 2).setValues([['Colour', 'Shape']]).setFontWeight('bold');
+    sh.getRange(1, 2, sh.getMaxRows(), 2).setNumberFormat('@');
+  }
+  var rows = Math.max(1, sh.getMaxRows() - 1);
+  var colRule = sh.getRange(2, 2).getDataValidation();
+  if (!colRule) {
+    sh.getRange(2, 2, rows, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(PIN_COLOURS, true).setAllowInvalid(true).build());
+    sh.getRange(2, 3, rows, 1).setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(PIN_SHAPES, true).setAllowInvalid(true).build());
+  }
+  return sh;
+}
+
+// [name, colour, shape] for each device, first of each name (case-insensitive).
+function readDeviceRows_() {
+  var sh = devicesSheet_();
   var last = sh.getLastRow();
   if (last < 2) return [];
   var seen = {}, out = [];
-  sh.getRange(2, 1, last - 1, 1).getValues().forEach(function (r) {
+  sh.getRange(2, 1, last - 1, 3).getValues().forEach(function (r) {
     var v = raw_(r[0]).trim();
-    if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; out.push(v); }
+    if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; out.push([v, raw_(r[1]).trim(), raw_(r[2]).trim()]); }
   });
   return out.slice(0, MAX_DEVICES);
+}
+
+function readDevices_(rows) {
+  return (rows || readDeviceRows_()).map(function (r) { return r[0]; });
+}
+
+// { name: { color, shape } } for devices with a Colour or Shape set.
+function readDeviceStyles_(rows) {
+  var out = {};
+  (rows || readDeviceRows_()).forEach(function (r) { if (r[1] || r[2]) out[r[0]] = { color: r[1], shape: r[2] }; });
+  return out;
 }
 
 // Only fills an empty Devices tab (a phone seeding it); names edited in the
@@ -217,7 +255,29 @@ function writeDevices_(list) {
     v = String(v == null ? '' : v).trim().slice(0, 100);
     if (v && !seen[v.toLowerCase()]) { seen[v.toLowerCase()] = 1; rows.push([v]); }
   });
-  writeRows_(sheet_('Devices', DEV_HEADERS), 2, rows, 1);
+  writeRows_(devicesSheet_(), 2, rows, 1);
+}
+
+// A phone that seeded the tab sends its colours and shapes too. They only fill
+// blank Colour/Shape cells, so styles edited in the Sheet are never overwritten.
+function writeDeviceStyles_(styles) {
+  if (!styles || typeof styles !== 'object' || Array.isArray(styles)) return;
+  var sh = devicesSheet_();
+  var last = sh.getLastRow();
+  if (last < 2) return;
+  var lower = {};
+  Object.keys(styles).forEach(function (k) { lower[String(k).trim().toLowerCase()] = styles[k]; });
+  var range = sh.getRange(2, 1, last - 1, 3);
+  var values = range.getValues().map(function (r) { return r.map(raw_); });
+  var changed = false;
+  values.forEach(function (r) {
+    var s = lower[String(r[0]).trim().toLowerCase()];
+    if (!s || String(r[1]).trim() || String(r[2]).trim()) return;
+    r[1] = String(s.color || '').trim().slice(0, 20);
+    r[2] = String(s.shape || '').trim().slice(0, 20);
+    changed = true;
+  });
+  if (changed) writeRows_(sh, 2, values, 3);
 }
 
 function hash_(value) {
@@ -242,8 +302,9 @@ function readAll_(clientRefHash) {
   });
   var ref = readReference_();
   var h = hash_(ref);
+  var dev = readDeviceRows_();
   var out = {
-    rows: rows, devices: readDevices_(), refHash: h, serverTime: new Date().toISOString(),
+    rows: rows, devices: readDevices_(dev), deviceStyles: readDeviceStyles_(dev), refHash: h, serverTime: new Date().toISOString(),
     sheetName: SpreadsheetApp.getActiveSpreadsheet().getName()  // shown on phones next to "Synced"
   };
   if (String(clientRefHash || '') !== h) out.reference = ref;

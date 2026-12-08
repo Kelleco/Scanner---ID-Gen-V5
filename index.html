@@ -47,8 +47,17 @@
     #planViewer.placing.drop { outline-color: #16a34a; }
     #planStage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     #planStage img { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
-    .pin { position: absolute; width: 14px; height: 14px; border-radius: 9999px; background: #dc2626; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
-    .pin.selected { background: #f59e0b; }
+    .pin { position: absolute; width: 14px; height: 14px; }
+    .pin > .pin-svg { position: absolute; left: 0; top: 0; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.5)); }
+    .pin.selected::before { content: ''; position: absolute; left: -5px; top: -5px; right: -5px; bottom: -5px; border: 3px solid #f59e0b; border-radius: 9999px; }
+    /* Rows with no device: just the tag, centred on the spot. */
+    .pin.text-only .pin-label { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+    .pin.text-only.selected::before { display: none; }
+    .pin.text-only.selected .pin-label { background: #fde68a; }
+    .pin-svg { display: inline-block; overflow: visible; vertical-align: -2px; flex: none; }
+    .swatch { width: 20px; height: 20px; border-radius: 9999px; border: 2px solid #fff; box-shadow: 0 0 0 1px #d1d5db; flex: none; }
+    .swatch.on { box-shadow: 0 0 0 2px #111827; }
+    .swatch:disabled { cursor: not-allowed; opacity: .5; }
     .pin-label { position: absolute; left: 14px; top: -4px; white-space: nowrap; font: 600 11px 'JetBrains Mono', monospace; color: #111827; background: rgba(255,255,255,.85); padding: 0 3px; border-radius: 3px; pointer-events: none; }
     .place-btn { padding: 0 6px; opacity: .35; filter: grayscale(1); }
     .place-btn.placed { opacity: 1; filter: none; }
@@ -388,6 +397,38 @@
       const STORAGE_LAST_DEVICE = 'qrtag_last_device';
       const DEFAULT_DEVICES = ['T-Rex Connect', 'DualAutogate', 'Radar X Connect', 'LP Protecta', 'Lumnia Fly Light', 'Gateway'];
       let devices = DEFAULT_DEVICES.slice();
+      // Pin colour and shape per device: { name: { color: 'Blue', shape: 'Square' } }.
+      // Edited in Options when local; mirrors the Devices tab's Colour/Shape columns when connected.
+      const STORAGE_DEVICE_STYLES = 'qrtag_device_styles';
+      const PIN_COLOURS = [
+        ['Red', '#dc2626'], ['Orange', '#ea580c'], ['Yellow', '#eab308'], ['Green', '#16a34a'], ['Teal', '#0d9488'],
+        ['Blue', '#2563eb'], ['Purple', '#7c3aed'], ['Pink', '#db2777'], ['Brown', '#92400e'], ['Black', '#111827']
+      ];
+      // SVG paths centred on 0,0 within ±6.5 (drawn with a 2-unit white outline,
+      // so a pin is about 14 units across). Used for screen pins and the PNG.
+      const PIN_SHAPES = [
+        ['Circle', 'M6 0A6 6 0 1 1-6 0A6 6 0 1 1 6 0Z'],
+        ['Square', 'M-5.3-5.3H5.3V5.3H-5.3Z'],
+        ['Triangle', 'M0-6.5L6.5 5.2H-6.5Z'],
+        ['Diamond', 'M0-6.8L6.8 0L0 6.8L-6.8 0Z'],
+        ['Star', (() => {
+          let d = '';
+          for (let i = 0; i < 10; i++) {
+            const r = i % 2 ? 2.9 : 6.9, a = -Math.PI / 2 + i * Math.PI / 5;
+            d += (i ? 'L' : 'M') + (r * Math.cos(a)).toFixed(2) + ' ' + (r * Math.sin(a) + 0.4).toFixed(2);
+          }
+          return d + 'Z';
+        })()]
+      ];
+      const DEFAULT_DEVICE_STYLES = {
+        'T-Rex Connect': { color: 'Blue', shape: 'Circle' },
+        'DualAutogate': { color: 'Green', shape: 'Square' },
+        'Radar X Connect': { color: 'Orange', shape: 'Triangle' },
+        'LP Protecta': { color: 'Purple', shape: 'Diamond' },
+        'Lumnia Fly Light': { color: 'Teal', shape: 'Star' },
+        'Gateway': { color: 'Pink', shape: 'Circle' }
+      };
+      let deviceStyles = {};
       // QR placeholder when a barcode has no Install No in the reference.
       // Older rows used 'NOT FOUND'; both count as "no QR".
       const QR_NF = 'NF';
@@ -433,6 +474,14 @@
           const d = JSON.parse(localStorage.getItem(STORAGE_DEVICES) || 'null');
           if (Array.isArray(d)) devices = d.map(v => String(v)).filter(Boolean);
         } catch (_) {}
+        let st = null;
+        try { st = JSON.parse(localStorage.getItem(STORAGE_DEVICE_STYLES) || 'null'); } catch (_) {}
+        if (st && typeof st === 'object') deviceStyles = st;
+        else {
+          // First run with styles: the defaults, then distinct colours for any other devices.
+          for (const n of devices) deviceStyles[n] = DEFAULT_DEVICE_STYLES[n] ? Object.assign({}, DEFAULT_DEVICE_STYLES[n]) : { color: nextFreeColour(), shape: 'Circle' };
+          saveDeviceStyles();
+        }
         lastDevice = localStorage.getItem(STORAGE_LAST_DEVICE) || '';
         try {
           const raw = localStorage.getItem(STORAGE_CONFIG);
@@ -457,6 +506,46 @@
       function saveLog() { localStorage.setItem(STORAGE_LOG, JSON.stringify(log)); }
       function saveConfig() { localStorage.setItem(STORAGE_CONFIG, JSON.stringify(config)); }
       function saveDevices() { try { localStorage.setItem(STORAGE_DEVICES, JSON.stringify(devices)); } catch (_) {} }
+      function saveDeviceStyles() { try { localStorage.setItem(STORAGE_DEVICE_STYLES, JSON.stringify(deviceStyles)); } catch (_) {} }
+      // A palette colour no device uses yet (Red last, since rows with no device are red).
+      function nextFreeColour() {
+        const used = new Set(Object.values(deviceStyles).map(s => String(s && s.color || '').toLowerCase()));
+        const order = PIN_COLOURS.slice(1).concat([PIN_COLOURS[0]]);
+        const free = order.find(([n]) => !used.has(n.toLowerCase()));
+        return (free || order[Object.keys(deviceStyles).length % order.length])[0];
+      }
+      // Colour/shape for a device name. Accepts palette names in any case, or a
+      // #hex colour typed in the Sheet; anything else falls back to a red circle.
+      function styleFor(device) {
+        let s = device ? deviceStyles[device] : null;
+        if (!s && device) {
+          const k = Object.keys(deviceStyles).find(n => n.toLowerCase() === String(device).toLowerCase());
+          if (k) s = deviceStyles[k];
+        }
+        const c = String(s && s.color || '').trim(), sh = String(s && s.shape || '').trim().toLowerCase();
+        const pc = PIN_COLOURS.find(([n]) => n.toLowerCase() === c.toLowerCase());
+        const hex = pc ? pc[1] : (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c) ? c : PIN_COLOURS[0][1]);
+        const ps = PIN_SHAPES.find(([n]) => n.toLowerCase() === sh) || PIN_SHAPES[0];
+        return { hex, path: ps[1] };
+      }
+      // Inline SVG pin for a device (screen pins, Options preview, log icons).
+      function pinSvg(device, size) {
+        const st = styleFor(device), NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg');
+        svg.setAttribute('viewBox', '-7 -7 14 14');
+        svg.setAttribute('width', String(size || 14));
+        svg.setAttribute('height', String(size || 14));
+        svg.setAttribute('aria-hidden', 'true');
+        svg.classList.add('pin-svg');
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', st.path);
+        p.setAttribute('fill', st.hex);
+        p.setAttribute('stroke', '#ffffff');
+        p.setAttribute('stroke-width', '2');
+        p.setAttribute('stroke-linejoin', 'round');
+        svg.appendChild(p);
+        return svg;
+      }
       function setLastDevice(v) { lastDevice = v; try { localStorage.setItem(STORAGE_LAST_DEVICE, v); } catch (_) {} }
       function saveSort() { localStorage.setItem(STORAGE_SORT, JSON.stringify(sortState)); }
 
@@ -824,6 +913,7 @@
         b.type = 'button';
         b.className = 'dev-btn hover:underline' + (row.device ? '' : ' text-gray-400');
         b.textContent = row.device || '—';
+        if (row.device) { b.prepend(pinSvg(row.device, 12), ' '); b.classList.add('whitespace-nowrap'); }
         b.setAttribute('aria-label', 'Device for ' + row.tag);
         b.addEventListener('click', () => openDeviceCell(td, row));
         return b;
@@ -863,8 +953,8 @@
         const locked = syncMode === 'sheet';
         optionsLockShown = locked;
         $('optNote').textContent = locked
-          ? 'Device names come from the Devices tab in the Google Sheet. Edit them there; phones update within 30 seconds.'
-          : 'The device names offered when you drop a pin. Renaming one updates the rows that use it. Removing one doesn\u2019t change rows already recorded.';
+          ? 'Device names, pin colours and shapes come from the Devices tab in the Google Sheet (Device, Colour and Shape columns). Edit them there; phones update within 30 seconds.'
+          : 'The device names offered when you drop a pin, and the colour and shape of their pins. Renaming one updates the rows that use it. Removing one doesn\u2019t change rows already recorded; their pins turn into red circles. Rows with no device show only their tag.';
         const ul = $('optDevices');
         ul.innerHTML = '';
         const mk = (label, a, i, aria, disabled, cls) => {
@@ -885,23 +975,56 @@
         }
         devices.forEach((name, i) => {
           const li = document.createElement('li');
-          li.className = 'flex items-center gap-1 py-1';
+          li.className = 'py-1.5 space-y-1';
+          const top = document.createElement('div');
+          top.className = 'flex items-center gap-1';
           if (editingDevice === i && !locked) {
             const inp = document.createElement('input');
             inp.type = 'text'; inp.maxLength = 60; inp.value = name;
             inp.className = 'dev-ren flex-1 min-w-0 rounded border-gray-300 px-2 py-0.5 text-sm';
             inp.setAttribute('aria-label', 'New name for ' + name);
-            li.append(inp, mk('Save', 'save', i, 'Save', false, 'bg-blue-600 hover:bg-blue-700 text-white'), mk('Cancel', 'cancel', i, 'Cancel'));
+            top.append(inp, mk('Save', 'save', i, 'Save', false, 'bg-blue-600 hover:bg-blue-700 text-white'), mk('Cancel', 'cancel', i, 'Cancel'));
           } else {
             const span = document.createElement('span');
             span.className = 'flex-1 min-w-0 truncate';
-            span.textContent = name;
-            li.append(span,
+            span.append(pinSvg(name, 14), ' ', name);
+            top.append(span,
               mk('Edit', 'edit', i, 'Edit ' + name),
               mk('\u2191', 'up', i, 'Move ' + name + ' up', i === 0),
               mk('\u2193', 'down', i, 'Move ' + name + ' down', i === devices.length - 1),
               mk('\u00d7', 'del', i, 'Remove ' + name, false, 'bg-gray-100 hover:bg-red-100'));
           }
+          // Second line: colour swatches and shape.
+          const cur = deviceStyles[name] || {};
+          const curCol = String(cur.color || '').toLowerCase();
+          const curShape = (PIN_SHAPES.find(([n]) => n.toLowerCase() === String(cur.shape || '').toLowerCase()) || PIN_SHAPES[0])[0];
+          const style = document.createElement('div');
+          style.className = 'flex items-center flex-wrap gap-1.5 pl-5';
+          for (const [cn, hex] of PIN_COLOURS) {
+            const sw = document.createElement('button');
+            sw.type = 'button';
+            sw.className = 'swatch' + (cn.toLowerCase() === curCol ? ' on' : '');
+            sw.style.backgroundColor = hex;
+            sw.dataset.a = 'col'; sw.dataset.i = String(i); sw.dataset.c = cn;
+            sw.title = cn;
+            sw.setAttribute('aria-label', cn + ' pins for ' + name);
+            sw.setAttribute('aria-pressed', cn.toLowerCase() === curCol ? 'true' : 'false');
+            sw.disabled = locked;
+            style.appendChild(sw);
+          }
+          const sel = document.createElement('select');
+          sel.className = 'dev-shape rounded border-gray-300 text-xs py-0.5 pl-2 pr-7';
+          sel.dataset.i = String(i);
+          sel.setAttribute('aria-label', 'Pin shape for ' + name);
+          for (const [sn] of PIN_SHAPES) {
+            const o = document.createElement('option');
+            o.value = sn; o.textContent = sn;
+            sel.appendChild(o);
+          }
+          sel.value = curShape;
+          sel.disabled = locked;
+          style.appendChild(sel);
+          li.append(top, style);
           ul.appendChild(li);
         });
         $('optNew').disabled = locked;
@@ -912,8 +1035,22 @@
 
       function devicesChanged() {
         saveDevices();
+        saveDeviceStyles();
         renderOptions();
         refreshPlaceDevice();
+      }
+      // A colour or shape changed in Options: redraw the pins and the log's device icons.
+      function deviceStylesChanged() {
+        saveDeviceStyles();
+        renderOptions();
+        renderLog();
+      }
+      function setDeviceStyle(i, key, value) {
+        const name = devices[i];
+        if (!name) return;
+        const cur = deviceStyles[name] || {};
+        deviceStyles[name] = { color: cur.color || 'Red', shape: cur.shape || 'Circle', [key]: value };
+        deviceStylesChanged();
       }
 
       function renameDevice(i, v) {
@@ -924,6 +1061,7 @@
           return;
         }
         devices[i] = v;
+        if (deviceStyles[old]) { deviceStyles[v] = deviceStyles[old]; delete deviceStyles[old]; }
         editingDevice = -1;
         let changed = 0;
         for (const row of log) if (row.device === old) { row.device = v; persistRow(row); changed++; }
@@ -934,17 +1072,39 @@
       }
 
       // The Sheet's Devices tab is the list while connected; an empty tab is
-      // filled from this phone's list.
-      function applySheetDevices(list) {
+      // filled from this phone's list, colours and shapes. styles (the tab's
+      // Colour/Shape columns) is undefined from a Code.gs older than pin styles;
+      // then this phone's own styles are kept.
+      function applySheetDevices(list, styles) {
         const names = list.map(v => String(v == null ? '' : v).trim()).filter(Boolean);
         if (names.length) {
-          if (JSON.stringify(names) !== JSON.stringify(devices)) {
-            devices = names;
-            editingDevice = -1;
-            devicesChanged();
+          let changed = false;
+          if (JSON.stringify(names) !== JSON.stringify(devices)) { devices = names; changed = true; }
+          const pendingStyles = 'config/deviceStyles' in outbox;
+          if (styles && typeof styles === 'object' && !Object.keys(styles).length && !pendingStyles) {
+            // A Devices tab with no colours or shapes yet (e.g. made before pin styles):
+            // offer this phone's styles; the script only fills blank cells.
+            const st = {};
+            for (const n of names) {
+              const k = Object.keys(deviceStyles).find(d => d.toLowerCase() === n.toLowerCase());
+              if (k) st[n] = deviceStyles[k];
+            }
+            if (Object.keys(st).length) { queueWrite('config/deviceStyles', st); styles = null; }
           }
+          if (styles && typeof styles === 'object' && !pendingStyles) {
+            const next = {};
+            for (const n of names) {
+              const s = styles[n];
+              if (s && (s.color || s.shape)) next[n] = { color: String(s.color || ''), shape: String(s.shape || '') };
+            }
+            if (JSON.stringify(next) !== JSON.stringify(deviceStyles)) { deviceStyles = next; changed = true; }
+          }
+          if (changed) { editingDevice = -1; devicesChanged(); }
         } else if (devices.length && !('config/devices' in outbox)) {
           queueWrite('config/devices', devices.slice());
+          const st = {};
+          for (const n of devices) if (deviceStyles[n]) st[n] = deviceStyles[n];
+          queueWrite('config/deviceStyles', st);
         }
       }
 
@@ -1391,6 +1551,8 @@
           el.style.top = (r.y * 100) + '%';
           el.style.transform = t;
           el.dataset.tag = r.tag;
+          if (r.device) el.appendChild(pinSvg(r.device, 14));
+          else el.classList.add('text-only');   // no device: show only the tag
           const label = document.createElement('span');
           label.className = 'pin-label';
           label.textContent = r.tag;
@@ -1679,15 +1841,22 @@
           for (const row of log) {
             if (!onPlan(row, p)) continue;
             const x = row.x * p.w, y = row.y * p.h;
-            ctx.beginPath();
-            ctx.arc(x, y, 6 * k, 0, Math.PI * 2);
-            ctx.fillStyle = '#dc2626';
-            ctx.fill();
-            ctx.lineWidth = 2 * k;
-            ctx.strokeStyle = '#ffffff';
-            ctx.stroke();
-            const lx = x + 7 * k, ly = y - 3 * k;
             const w = ctx.measureText(row.tag).width + pad * 2;
+            let lx = x - w / 2, ly = y;   // no device: only the tag, centred on the spot
+            if (row.device) {
+              const st = styleFor(row.device), shape = new Path2D(st.path);
+              ctx.save();
+              ctx.translate(x, y);
+              ctx.scale(k, k);
+              ctx.fillStyle = st.hex;
+              ctx.fill(shape);
+              ctx.lineWidth = 2;
+              ctx.lineJoin = 'round';
+              ctx.strokeStyle = '#ffffff';
+              ctx.stroke(shape);
+              ctx.restore();
+              lx = x + 7 * k; ly = y - 3 * k;
+            }
             ctx.beginPath();
             if (ctx.roundRect) ctx.roundRect(lx, ly - boxH / 2, w, boxH, rad);
             else ctx.rect(lx, ly - boxH / 2, w, boxH);
@@ -1927,7 +2096,7 @@
       // The Sheet is the shared copy; unsent changes on this phone are laid on top.
       function applyServer(data) {
         if (data.reference && !('reference' in outbox)) applySheetReference(data.reference, data.refHash);
-        if (Array.isArray(data.devices)) applySheetDevices(data.devices);
+        if (Array.isArray(data.devices)) applySheetDevices(data.devices, data.deviceStyles);
         if (typeof data.sheetName === 'string') setSheetName(data.sheetName);
         if (busyEditing()) { deferredServer = data; return; }
         const byId = new Map();
@@ -2377,7 +2546,15 @@
           if (a === 'edit') { editingDevice = i; renderOptions(); return; }
           if (a === 'cancel') { editingDevice = -1; renderOptions(); return; }
           if (a === 'save') { renameDevice(i, b.parentElement.querySelector('.dev-ren').value.trim()); return; }
-          if (a === 'del') devices.splice(i, 1);
+          if (a === 'col') { setDeviceStyle(i, 'color', b.dataset.c); return; }
+          if (a === 'del') {
+            const gone = devices.splice(i, 1)[0];
+            delete deviceStyles[gone];
+            editingDevice = -1;
+            devicesChanged();
+            renderLog();
+            return;
+          }
           else {
             const j = a === 'up' ? i - 1 : i + 1;
             if (j < 0 || j >= devices.length) return;
@@ -2385,6 +2562,10 @@
           }
           editingDevice = -1;
           devicesChanged();
+        });
+        $('optDevices').addEventListener('change', (e) => {
+          if (!e.target.classList.contains('dev-shape') || syncMode === 'sheet') return;
+          setDeviceStyle(+e.target.dataset.i, 'shape', e.target.value);
         });
         $('optDevices').addEventListener('keydown', (e) => {
           if (!e.target.classList.contains('dev-ren')) return;
@@ -2398,6 +2579,7 @@
           if (!v) return;
           if (devices.some(o => o.toLowerCase() === v.toLowerCase())) { $('optMsg').textContent = '"' + v + '" is already in the list.'; return; }
           devices.push(v);
+          deviceStyles[v] = { color: nextFreeColour(), shape: 'Circle' };
           inp.value = '';
           $('optMsg').textContent = 'Added "' + v + '".';
           devicesChanged();

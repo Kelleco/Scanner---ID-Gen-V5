@@ -52,7 +52,7 @@ The app works straight away, saving on the phone only. Set up the Sheet next if 
 3. Paste the **Web app URL**, type the **sync key**, then tap **Save and connect**.
 4. The status should read "Connected". The Sheet gains these tabs:
    - **Scan Log:** one row per scanned item, with Tag, Device, QR, Barcode, Plan, X %, Y %. The app reads and writes this tab.
-   - **Devices:** the device names offered when a pin is dropped, one per row under the **Device** header. Edit, add, remove or reorder them here; phones update within 30 seconds. If the tab is empty, the first phone to connect fills it with its own list. The app's **Options** section is greyed out while connected.
+   - **Devices:** the device names offered when a pin is dropped, one per row under the **Device** header. Edit, add, remove or reorder them here; phones update within 30 seconds. If the tab is empty, the first phone to connect fills it with its own list. The **Colour** and **Shape** columns set each device's pin (pick from the dropdowns; a `#hex` colour also works). The app's **Options** section is greyed out while connected.
    - **Reference:** the Install No. ↔ Barcode lookup table, shared by every phone. Load it with **Scanner → Load Reference CSV…** in the Sheet, or type or paste into it. Every connected phone uses this tab. The app's own **Load CSV** and **Clear** buttons are greyed out while connected.
    - **Deleted:** a copy of every row removed in the app, with the time it was removed.
 
@@ -89,6 +89,7 @@ Open it once with signal after installing, so the offline copy is saved.
 - **Plan mode:** tick **Plan mode** in Site Plans to add items without scanning. Each tap on the plan adds a row with the next ID (or the tag you type in the banner) and the selected device; QR and Barcode are left blank.
 - **Drop mode:** tick **Drop mode** in Site Plans to place rows already in the Scan Log. The first row without a pin is shown in a green banner; tap the plan to place it (choose the device if needed) and the next one is readied. **Skip** moves on to the next row.
 - **Device names:** when not connected, edit them in the app's **Options** section. When connected, edit the Sheet's **Devices** tab. When you drop a pin, pick the device in the yellow banner (or *(none)*); the next pin drop starts with the same device.
+- **Pin colours and shapes:** each device has its own pin colour and shape, set under its name in **Options** (or in the Devices tab when connected). Rows with no device show just their tag on the plan, with no pin. The PNG export uses the same colours and shapes.
 - **Updating the script:** after editing `Code.gs`, go to **Deploy → Manage deployments**, edit the deployment, choose **New version**, and deploy. The URL stays the same.
 - **Starting a new job:** **Clear History** and **Import Log** are greyed out while a phone is connected to a Sheet, so one phone can't wipe or replace everyone's log. Use a new Sheet and script for each job, or make a copy of the Sheet to keep a record and then delete the rows in its **Scan Log** tab by hand. To use the buttons, tap **Disconnect this phone** first.
 
