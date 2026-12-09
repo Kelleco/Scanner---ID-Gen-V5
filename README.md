@@ -3,7 +3,7 @@
 A phone web app for scanning barcodes and QR codes, giving each item a sequential ID tag, and marking where each item is on a floor or site plan. It works offline, installs like an app, and can sync to a Google Sheet so several phones share one scan log.
 
 - **Works offline.** Once opened, the app loads with no signal. Scans are saved on the phone first and sync to the Sheet when signal returns.
-- **Site plans.** Add photos or images of floor plans, then tap the plan to place each scanned item. Export a CSV with positions or a PNG of the plan with pins drawn on.
+- **Site plans.** Add photos or images of floor plans, then tap the plan to place each scanned item. Export a CSV with positions, a PNG of the plan with pins drawn on, or a PDF of every plan (one A4 page each, with the plan name, date and a device legend with counts).
 - **No accounts.** Anyone with the link and the sync key can use it.
 
 ```

@@ -48,8 +48,8 @@
     #planStage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
     #planStage img { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
     .pin { position: absolute; width: 14px; height: 14px; }
-    .pin > .pin-svg { position: absolute; left: 0; top: 0; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.5)); }
-    .pin.selected::before { content: ''; position: absolute; left: -5px; top: -5px; right: -5px; bottom: -5px; border: 3px solid #f59e0b; border-radius: 9999px; }
+    .pin > .pin-svg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.5)); }
+    .pin.selected::before { content: ''; position: absolute; left: -1px; top: -1px; right: -1px; bottom: -1px; border: 3px solid #f59e0b; border-radius: 9999px; }
     /* Rows with no device: just the tag, centred on the spot. */
     .pin.text-only .pin-label { left: 50%; top: 50%; transform: translate(-50%, -50%); }
     .pin.text-only.selected::before { display: none; }
@@ -58,7 +58,7 @@
     .swatch { width: 20px; height: 20px; border-radius: 9999px; border: 2px solid #fff; box-shadow: 0 0 0 1px #d1d5db; flex: none; }
     .swatch.on { box-shadow: 0 0 0 2px #111827; }
     .swatch:disabled { cursor: not-allowed; opacity: .5; }
-    .pin-label { position: absolute; left: 14px; top: -4px; white-space: nowrap; font: 600 11px 'JetBrains Mono', monospace; color: #111827; background: rgba(255,255,255,.85); padding: 0 3px; border-radius: 3px; pointer-events: none; }
+    .pin-label { position: absolute; left: 10.5px; top: -4px; white-space: nowrap; font: 600 11px 'JetBrains Mono', monospace; color: #111827; background: rgba(255,255,255,.85); padding: 0 3px; border-radius: 3px; pointer-events: none; }
     .place-btn { padding: 0 6px; opacity: .35; filter: grayscale(1); }
     .place-btn.placed { opacity: 1; filter: none; }
     .row-flash { background: #fef3c7; transition: background .3s; }
@@ -124,6 +124,7 @@
           <button id="btnRenamePlan" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Rename</button>
           <button id="btnDeletePlan" class="bg-gray-200 hover:bg-gray-300 px-3 py-1 rounded text-sm hidden">Delete</button>
           <button id="btnPlanPng" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm font-medium hidden">Download PNG</button>
+          <button id="btnPlansPdf" class="bg-green-600 hover:bg-green-700 text-white px-3 py-1 rounded text-sm font-medium hidden" title="One A4 page per site plan, with its name, the date and a device legend">Download PDF</button>
         </div>
       </div>
       <div class="flex items-center gap-3 flex-wrap">
@@ -420,6 +421,9 @@
           return d + 'Z';
         })()]
       ];
+      // Map markers are drawn at this fraction of the 14-unit icon size (labels,
+      // the PDF legend, log and Options icons stay full size).
+      const PIN_MARK = 0.5;
       const DEFAULT_DEVICE_STYLES = {
         'T-Rex Connect': { color: 'Blue', shape: 'Circle' },
         'DualAutogate': { color: 'Green', shape: 'Square' },
@@ -1497,7 +1501,7 @@
       // ---------- Site plans: rendering ----------
       function renderPlanUI(reloadImage) {
         const p = activePlan();
-        ['btnRenamePlan', 'btnDeletePlan', 'btnPlanPng', 'btnPlanFit', 'planSelect']
+        ['btnRenamePlan', 'btnDeletePlan', 'btnPlanPng', 'btnPlansPdf', 'btnPlanFit', 'planSelect']
           .forEach(id => $(id).classList.toggle('hidden', !p));
         const sel = $('planSelect');
         sel.innerHTML = '';
@@ -1551,7 +1555,7 @@
           el.style.top = (r.y * 100) + '%';
           el.style.transform = t;
           el.dataset.tag = r.tag;
-          if (r.device) el.appendChild(pinSvg(r.device, 14));
+          if (r.device) el.appendChild(pinSvg(r.device, 14 * PIN_MARK));
           else el.classList.add('text-only');   // no device: show only the tag
           const label = document.createElement('span');
           label.className = 'pin-label';
@@ -1818,6 +1822,197 @@
         });
       }
 
+      // ---------- Site plans: drawing pins on a canvas (PNG and PDF) ----------
+      // The plan sits at (ox, oy) drawn at scale sc. k sizes markers and labels:
+      // 1 = the on-screen size in canvas px (see .pin/.pin-label CSS).
+      function drawPinShape(ctx, device, x, y, k) {
+        const st = styleFor(device), shape = new Path2D(st.path);
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(k, k);
+        ctx.fillStyle = st.hex;
+        ctx.fill(shape);
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke(shape);
+        ctx.restore();
+      }
+      function drawPinsOn(ctx, p, ox, oy, sc, k) {
+        const pad = 3 * k, boxH = 16 * k, rad = 3 * k;
+        ctx.font = '600 ' + (11 * k) + 'px "JetBrains Mono", monospace';
+        ctx.textBaseline = 'middle';
+        let n = 0;
+        for (const row of log) {
+          if (!onPlan(row, p)) continue;
+          const x = ox + row.x * p.w * sc, y = oy + row.y * p.h * sc;
+          const w = ctx.measureText(row.tag).width + pad * 2;
+          let lx = x - w / 2, ly = y;   // no device: only the tag, centred on the spot
+          if (row.device) {
+            drawPinShape(ctx, row.device, x, y, k * PIN_MARK);
+            lx = x + 7 * k * PIN_MARK; ly = y - 3 * k;
+          }
+          ctx.beginPath();
+          if (ctx.roundRect) ctx.roundRect(lx, ly - boxH / 2, w, boxH, rad);
+          else ctx.rect(lx, ly - boxH / 2, w, boxH);
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.fill();
+          ctx.fillStyle = '#111827';
+          ctx.fillText(row.tag, lx + pad, ly);
+          n++;
+        }
+        return n;
+      }
+
+      // ---------- Site plans: PDF of all plans ----------
+      // Device counts on a plan, in Options order, then any others A–Z.
+      // Rows with no device aren't listed.
+      function legendFor(p) {
+        const counts = new Map();
+        for (const r of log) if (r.device && onPlan(r, p)) counts.set(r.device, (counts.get(r.device) || 0) + 1);
+        const order = name => { const i = devices.indexOf(name); return i < 0 ? 1e6 : i; };
+        return Array.from(counts, ([device, n]) => ({ device, n }))
+          .sort((a, b) => order(a.device) - order(b.device) || a.device.localeCompare(b.device));
+      }
+
+      // One A4 page at 200 dpi: title and date, the plan fitted below, pins at
+      // a fixed print size (about 4 mm), and a legend in the bottom-right corner.
+      const PDF_DPI = 200, MM = PDF_DPI / 25.4;
+      async function renderPdfPage(p, img, dateText) {
+        const landscape = p.w > p.h;
+        const W = Math.round((landscape ? 297 : 210) * MM), H = Math.round((landscape ? 210 : 297) * MM);
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, W, H);
+        const m = 8 * MM, headH = 14 * MM;
+        // Header: plan name (left), date (right), rule.
+        ctx.fillStyle = '#111827';
+        ctx.textBaseline = 'middle';
+        ctx.font = '600 ' + Math.round(5 * MM) + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        const dateW = ctx.measureText(dateText).width;
+        ctx.font = '700 ' + Math.round(6 * MM) + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        let title = p.name;
+        const maxTitle = W - 2 * m - dateW - 6 * MM;
+        while (title.length > 1 && ctx.measureText(title).width > maxTitle) title = title.slice(0, -2) + '\u2026';
+        ctx.textAlign = 'left';
+        ctx.fillText(title, m, m + headH / 2 - 2 * MM);
+        ctx.font = '600 ' + Math.round(5 * MM) + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+        ctx.fillStyle = '#4b5563';
+        ctx.textAlign = 'right';
+        ctx.fillText(dateText, W - m, m + headH / 2 - 2 * MM);
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#d1d5db';
+        ctx.fillRect(m, m + headH - 2 * MM, W - 2 * m, Math.max(2, 0.3 * MM));
+        // Plan, fitted and centred in the area below the header.
+        const ax = m, ay = m + headH, aw = W - 2 * m, ah = H - ay - m;
+        const sc = Math.min(aw / p.w, ah / p.h);
+        const pw = p.w * sc, ph = p.h * sc;
+        const ox = ax + (aw - pw) / 2, oy = ay + (ah - ph) / 2;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, ox, oy, pw, ph);
+        ctx.strokeStyle = '#d1d5db';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(ox, oy, pw, ph);
+        const k = (4 * MM) / 14;
+        drawPinsOn(ctx, p, ox, oy, sc, k);
+        // Legend, bottom-right of the plan.
+        const items = legendFor(p);
+        if (items.length) {
+          const fs = Math.round(3.6 * MM), lineH = fs * 1.6, iconW = 14 * k, gap = 2 * MM, padL = 3 * MM;
+          const font = '600 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+          ctx.font = '700 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+          let tw = ctx.measureText('Legend').width;
+          ctx.font = font;
+          const lines = items.map(it => it.device + ' (' + it.n + ')');
+          for (const t of lines) tw = Math.max(tw, iconW + gap + ctx.measureText(t).width);
+          const bw = tw + padL * 2, bh = padL * 2 + lineH * (items.length + 1);
+          const bx = ox + pw - bw - 2 * MM, by = oy + ph - bh - 2 * MM;
+          ctx.fillStyle = 'rgba(255,255,255,0.92)';
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.strokeStyle = '#9ca3af';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(bx, by, bw, bh);
+          ctx.fillStyle = '#111827';
+          ctx.textBaseline = 'middle';
+          ctx.font = '700 ' + fs + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+          ctx.fillText('Legend', bx + padL, by + padL + lineH / 2);
+          ctx.font = font;
+          items.forEach((it, i) => {
+            const cy = by + padL + lineH * (i + 1.5);
+            drawPinShape(ctx, it.device, bx + padL + iconW / 2, cy, k);
+            ctx.fillStyle = '#111827';
+            ctx.fillText(lines[i], bx + padL + iconW + gap, cy);
+          });
+        }
+        const blob = await canvasToBlob(c, 'image/jpeg', 0.9);
+        c.width = c.height = 0;   // free the canvas memory early on phones
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), wPx: W, hPx: H, landscape };
+      }
+
+      // Minimal PDF: one full-page JPEG image per page (DCTDecode). Only ASCII
+      // is written as text; plan names appear inside the page images.
+      function buildPdf(pages) {
+        const enc = new TextEncoder();
+        const parts = [], offsets = [];
+        let pos = 0;
+        const put = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); pos += b.length; };
+        const obj = (num, body) => { offsets[num] = pos; put(num + ' 0 obj\n'); body(); put('\nendobj\n'); };
+        put('%PDF-1.4\n');
+        put(new Uint8Array([0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));   // binary marker comment
+        const kids = pages.map((_, i) => (3 + i * 3) + ' 0 R').join(' ');
+        obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
+        obj(2, () => put('<< /Type /Pages /Kids [' + kids + '] /Count ' + pages.length + ' >>'));
+        pages.forEach((pg, i) => {
+          const n = 3 + i * 3;
+          const w = pg.landscape ? 841.89 : 595.28, h = pg.landscape ? 595.28 : 841.89;
+          obj(n, () => put('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + w + ' ' + h + '] /Resources << /XObject << /Im0 ' + (n + 2) + ' 0 R >> >> /Contents ' + (n + 1) + ' 0 R >>'));
+          const content = 'q ' + w + ' 0 0 ' + h + ' 0 0 cm /Im0 Do Q';
+          obj(n + 1, () => put('<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream'));
+          obj(n + 2, () => {
+            put('<< /Type /XObject /Subtype /Image /Width ' + pg.wPx + ' /Height ' + pg.hPx + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + pg.bytes.length + ' >>\nstream\n');
+            put(pg.bytes);
+            put('\nendstream');
+          });
+        });
+        const count = 3 + pages.length * 3;
+        const xref = pos;
+        let t = 'xref\n0 ' + count + '\n0000000000 65535 f \n';
+        for (let i = 1; i < count; i++) t += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+        t += 'trailer\n<< /Size ' + count + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n';
+        put(t);
+        return new Blob(parts, { type: 'application/pdf' });
+      }
+
+      let pdfBusy = false;
+      async function doPlansPdf() {
+        if (pdfBusy || !plans.length) return;
+        pdfBusy = true;
+        $('btnPlansPdf').disabled = true;
+        const dateText = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+        const pages = [];
+        try {
+          for (let i = 0; i < plans.length; i++) {
+            const p = plans[i];
+            toast('Building PDF\u2026 ' + (i + 1) + '/' + plans.length, 'blue', 4000);
+            let loaded;
+            try { loaded = await loadImage(p.blob); }
+            catch (_) { toast('Could not render ' + p.name + '; skipped', 'orange', 6000); continue; }
+            try { pages.push(await renderPdfPage(p, loaded.img, dateText)); }
+            finally { URL.revokeObjectURL(loaded.url); }
+          }
+          if (!pages.length) { toast('No plans could be rendered', 'red'); return; }
+          const ok = await writeFile('site_plans_' + dateStamp() + '.pdf', buildPdf(pages), PDF_TYPE);
+          if (ok) toast('Downloaded PDF with ' + pages.length + ' plan' + (pages.length === 1 ? '' : 's'), 'green');
+        } catch (err) {
+          toast('PDF error: ' + (err.message || err), 'red');
+        } finally {
+          pdfBusy = false;
+          $('btnPlansPdf').disabled = false;
+        }
+      }
+
       // ---------- Site plans: annotated PNG ----------
       async function doPlanPng() {
         const p = activePlan();
@@ -1833,39 +2028,7 @@
           // Pins keep a fixed on-screen size, so their size relative to the plan
           // depends on the zoom. k converts screen px to plan px at the current
           // zoom, making the PNG match what is on screen (see .pin/.pin-label CSS).
-          const k = 1 / (view.s || fitScale());
-          const font = 11 * k, pad = 3 * k, boxH = 16 * k, rad = 3 * k;
-          ctx.font = '600 ' + font + 'px "JetBrains Mono", monospace';
-          ctx.textBaseline = 'middle';
-          let n = 0;
-          for (const row of log) {
-            if (!onPlan(row, p)) continue;
-            const x = row.x * p.w, y = row.y * p.h;
-            const w = ctx.measureText(row.tag).width + pad * 2;
-            let lx = x - w / 2, ly = y;   // no device: only the tag, centred on the spot
-            if (row.device) {
-              const st = styleFor(row.device), shape = new Path2D(st.path);
-              ctx.save();
-              ctx.translate(x, y);
-              ctx.scale(k, k);
-              ctx.fillStyle = st.hex;
-              ctx.fill(shape);
-              ctx.lineWidth = 2;
-              ctx.lineJoin = 'round';
-              ctx.strokeStyle = '#ffffff';
-              ctx.stroke(shape);
-              ctx.restore();
-              lx = x + 7 * k; ly = y - 3 * k;
-            }
-            ctx.beginPath();
-            if (ctx.roundRect) ctx.roundRect(lx, ly - boxH / 2, w, boxH, rad);
-            else ctx.rect(lx, ly - boxH / 2, w, boxH);
-            ctx.fillStyle = 'rgba(255,255,255,0.85)';
-            ctx.fill();
-            ctx.fillStyle = '#111827';
-            ctx.fillText(row.tag, lx + pad, ly);
-            n++;
-          }
+          const n = drawPinsOn(ctx, p, 0, 0, 1, 1 / (view.s || fitScale()));
           const blob = await canvasToBlob(c, 'image/png');
           const ok = await writeFile('plan_' + safeFileName(p.name) + '_' + dateStamp() + '.png', blob, PNG_TYPE);
           if (ok) toast('Downloaded plan with ' + n + ' pin' + (n === 1 ? '' : 's'), 'green');
@@ -2323,6 +2486,7 @@
 
       const CSV_TYPE = { description: 'CSV', mime: 'text/csv', ext: '.csv' };
       const PNG_TYPE = { description: 'PNG image', mime: 'image/png', ext: '.png' };
+      const PDF_TYPE = { description: 'PDF document', mime: 'application/pdf', ext: '.pdf' };
 
       // data: string or Blob. type: CSV_TYPE (default) or PNG_TYPE.
       async function writeFile(filename, data, type) {
@@ -2497,6 +2661,7 @@
         $('planSelect').addEventListener('change', (e) => setActivePlan(e.target.value));
         $('btnPlanFit').addEventListener('click', fitView);
         $('btnPlanPng').addEventListener('click', doPlanPng);
+        $('btnPlansPdf').addEventListener('click', doPlansPdf);
         $('cfgPlaceAfterScan').checked = placeAfterScan;
         $('cfgPlaceAfterScan').addEventListener('change', (e) => {
           placeAfterScan = e.target.checked;
