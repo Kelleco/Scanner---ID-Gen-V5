@@ -97,6 +97,7 @@
       <div id="reader"></div>
       <div class="flex gap-2 items-center">
         <button id="btnStart" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded font-medium">Start</button>
+        <button id="btnTorch" type="button" aria-pressed="false" title="Turn the phone's light on or off" class="hidden bg-gray-100 hover:bg-gray-200 px-3 py-2 rounded text-sm font-medium whitespace-nowrap">🔦 Light</button>
         <label class="flex items-center gap-2 text-sm flex-1">
           <span>Zoom</span>
           <input id="zoom" type="range" min="1" max="4" step="0.1" value="1" class="flex-1">
@@ -142,6 +143,7 @@
           <span>Drop mode</span>
         </label>
         <button id="btnPlanFit" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200 hidden">Fit</button>
+        <button id="btnRotLock" type="button" aria-pressed="false" class="text-xs px-2 py-1 rounded bg-gray-100 hover:bg-gray-200" title="Stop the screen turning when the tablet is rotated">🔓 Lock rotation</button>
         <span id="planUnplaced" class="text-xs text-gray-500"></span>
       </div>
       <div id="placeBanner" class="hidden flex flex-wrap items-center justify-between gap-2 rounded bg-yellow-100 text-yellow-900 px-3 py-2 text-sm">
@@ -1985,6 +1987,72 @@
         return new Blob(parts, { type: 'application/pdf' });
       }
 
+      // ---------- Screen rotation lock ----------
+      // screen.orientation.lock() works on Android Chrome in an installed app,
+      // or in a tab once fullscreen. iOS/iPadOS don't support it.
+      const STORAGE_ROT_LOCK = 'qrtag_rotation_lock';
+      let rotLocked = false, weFullscreened = false;
+      function canLockRotation() { return !!(screen.orientation && typeof screen.orientation.lock === 'function'); }
+      function isStandalone() { return !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+      function renderRotLock() {
+        const b = $('btnRotLock');
+        b.textContent = rotLocked ? '\u{1F512} Rotation locked' : '\u{1F513} Lock rotation';
+        b.setAttribute('aria-pressed', rotLocked ? 'true' : 'false');
+        b.classList.toggle('bg-blue-100', rotLocked);
+        b.classList.toggle('bg-gray-100', !rotLocked);
+      }
+      function setRotLocked(on, type) {
+        rotLocked = on;
+        try { if (on) localStorage.setItem(STORAGE_ROT_LOCK, type); else localStorage.removeItem(STORAGE_ROT_LOCK); } catch (_) {}
+        renderRotLock();
+      }
+      async function toggleRotationLock() {
+        const tip = 'Use the tablet\u2019s own rotation lock (iPad: Control Centre \u2192 Orientation Lock; Android: turn Auto-rotate off).';
+        if (!canLockRotation()) { toast('This device doesn\u2019t let web apps lock rotation. ' + tip, 'orange', 9000); return; }
+        if (rotLocked) {
+          try { screen.orientation.unlock(); } catch (_) {}
+          if (weFullscreened && document.fullscreenElement) { weFullscreened = false; try { await document.exitFullscreen(); } catch (_) {} }
+          weFullscreened = false;
+          setRotLocked(false);
+          toast('Rotation unlocked', 'blue', 2000);
+          return;
+        }
+        const type = screen.orientation.type;
+        let usedFs = false;
+        try {
+          await screen.orientation.lock(type);
+        } catch (_) {
+          // Browser tabs need fullscreen before they allow a lock.
+          if (document.fullscreenElement || isStandalone() || !document.documentElement.requestFullscreen) {
+            toast('Couldn\u2019t lock rotation. ' + tip, 'orange', 9000); return;
+          }
+          try {
+            await document.documentElement.requestFullscreen();
+            weFullscreened = usedFs = true;
+            await screen.orientation.lock(type);
+          } catch (_) {
+            if (usedFs && document.fullscreenElement) { try { await document.exitFullscreen(); } catch (_) {} }
+            weFullscreened = false;
+            toast('Couldn\u2019t lock rotation. ' + tip, 'orange', 9000); return;
+          }
+        }
+        setRotLocked(true, type);
+        toast('Rotation locked (' + type.split('-')[0] + ')' + (usedFs ? '; tap again or swipe back to unlock' : ''), 'green', 4000);
+      }
+      // Leaving fullscreen drops the lock.
+      document.addEventListener('fullscreenchange', () => {
+        if (!document.fullscreenElement && weFullscreened) { weFullscreened = false; if (rotLocked) setRotLocked(false); }
+      });
+      // An installed app can re-lock on start without a tap.
+      async function restoreRotationLock() {
+        let saved = null;
+        try { saved = localStorage.getItem(STORAGE_ROT_LOCK); } catch (_) {}
+        if (!saved) return;
+        if (!canLockRotation() || !isStandalone()) { setRotLocked(false); return; }
+        try { await screen.orientation.lock(saved); setRotLocked(true, saved); }
+        catch (_) { setRotLocked(false); }
+      }
+
       let pdfBusy = false;
       async function doPlansPdf() {
         if (pdfBusy || !plans.length) return;
@@ -2424,6 +2492,9 @@
           );
           scannerRunning = true;
           setStartButtonState(true);
+          torchOn = false;
+          $('btnTorch').classList.remove('hidden');
+          renderTorch();
           applyZoom(parseFloat($('zoom').value));
         } catch (err) {
           console.error(err);
@@ -2439,6 +2510,44 @@
         scannerRunning = false;
         scannerPaused = false;
         setStartButtonState(false);
+        torchOn = false;   // stopping the camera turns the light off
+        $('btnTorch').classList.add('hidden');
+        renderTorch();
+      }
+
+      // ---------- Phone light (torch) ----------
+      // Android Chrome supports it on rear cameras; iPhone/iPad Safari don't.
+      let torchOn = false;
+      function torchFeature() {
+        if (!qrInstance || !scannerRunning) return null;
+        try {
+          const getCaps = qrInstance.getRunningTrackCameraCapabilities;
+          if (typeof getCaps !== 'function') return null;
+          const caps = getCaps.call(qrInstance);
+          return (caps && caps.torchFeature && caps.torchFeature()) || null;
+        } catch (_) { return null; }
+      }
+      function renderTorch() {
+        const b = $('btnTorch');
+        b.textContent = torchOn ? '\u{1F526} Light on' : '\u{1F526} Light';
+        b.setAttribute('aria-pressed', torchOn ? 'true' : 'false');
+        b.classList.toggle('bg-yellow-300', torchOn);
+        b.classList.toggle('hover:bg-yellow-400', torchOn);
+        b.classList.toggle('bg-gray-100', !torchOn);
+        b.classList.toggle('hover:bg-gray-200', !torchOn);
+      }
+      async function toggleTorch() {
+        const tf = torchFeature();
+        let ok = false;
+        try { ok = !!(tf && tf.isSupported && tf.isSupported()); } catch (_) {}
+        if (!ok) { toast('This phone/browser doesn\u2019t let web apps turn on the light (iPhone/iPad Safari don\u2019t support it).', 'orange', 7000); return; }
+        try {
+          await tf.apply(!torchOn);
+          torchOn = !torchOn;
+          renderTorch();
+        } catch (err) {
+          toast('Light error: ' + ((err && err.message) || err), 'red');
+        }
       }
 
       function applyZoom(z) {
@@ -2582,6 +2691,7 @@
           if (scannerRunning) stopScanner(); else startScanner();
         });
         $('zoom').addEventListener('input', (e) => applyZoom(parseFloat(e.target.value)));
+        $('btnTorch').addEventListener('click', toggleTorch);
 
         const submitManual = () => {
           const v = $('manualInput').value;
@@ -2662,6 +2772,7 @@
         $('btnPlanFit').addEventListener('click', fitView);
         $('btnPlanPng').addEventListener('click', doPlanPng);
         $('btnPlansPdf').addEventListener('click', doPlansPdf);
+        $('btnRotLock').addEventListener('click', toggleRotationLock);
         $('cfgPlaceAfterScan').checked = placeAfterScan;
         $('cfgPlaceAfterScan').addEventListener('change', (e) => {
           placeAfterScan = e.target.checked;
@@ -2825,6 +2936,8 @@
       renderConfigInputs();
       renderCsvStatus();
       renderOptions();
+      renderRotLock();
+      restoreRotationLock();
       renderModeUI();
       renderLog();
       updateSyncStatus();
