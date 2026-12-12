@@ -313,10 +313,12 @@
 
   <div id="importModal" class="fixed inset-0 z-40 flex hidden items-center justify-center p-4" style="background:rgba(0,0,0,0.4)">
     <div class="bg-white rounded-lg shadow-lg max-w-md w-full p-4 space-y-3">
-      <h3 class="font-semibold">Replace scan log?</h3>
+      <h3 class="font-semibold">Import scan log</h3>
       <p id="importModalText" class="text-sm text-gray-600"></p>
+      <p class="text-sm text-gray-600"><b>Append</b> adds the file's rows below the current ones (rows whose Tag, QR or Barcode is already in the log are skipped). <b>Replace</b> removes the current rows first.</p>
       <div class="flex justify-end gap-2">
         <button id="btnImportCancel" class="px-3 py-1 rounded text-sm bg-gray-200 hover:bg-gray-300">Cancel</button>
+        <button id="btnImportAppend" class="px-3 py-1 rounded text-sm bg-blue-600 hover:bg-blue-700 text-white font-medium">Append</button>
         <button id="btnImportConfirm" class="px-3 py-1 rounded text-sm bg-red-600 hover:bg-red-700 text-white font-medium">Replace</button>
       </div>
     </div>
@@ -2207,14 +2209,16 @@
 
       function openImportModal(imp) {
         pendingImport = imp;
-        $('importModalText').textContent = 'The current ' + log.length + ' row' + (log.length === 1 ? '' : 's') +
-          ' will be replaced by ' + imp.rows.length + ' imported row' + (imp.rows.length === 1 ? '' : 's') + '.';
+        $('importModalText').textContent = 'The file has ' + imp.rows.length + ' row' + (imp.rows.length === 1 ? '' : 's') +
+          '. The current log has ' + log.length + ' row' + (log.length === 1 ? '' : 's') + '.';
         $('importModal').classList.remove('hidden');
       }
       function closeImportModal() { pendingImport = null; $('importModal').classList.add('hidden'); }
 
-      function applyImport(imp) {
+      // mode: 'replace' (default) or 'append'.
+      function applyImport(imp, mode) {
         if (syncMode === 'sheet') return;
+        if (mode === 'append') { appendImport(imp); return; }
         if (placingRow) endPlacement();
         selectedTag = null;
         log.forEach(persistDelete);
@@ -2225,6 +2229,29 @@
         renderLog();
         toast('Imported ' + log.length + ' row' + (log.length === 1 ? '' : 's'), 'green');
         if (imp.skipped) toast(imp.skipped + ' duplicate or blank row' + (imp.skipped === 1 ? '' : 's') + ' skipped', 'orange', 9000);
+        if (imp.missing.length) toast('Not on this phone: plan ' + imp.missing.join(', ') + ' — add it to see those pins', 'orange', 9000);
+      }
+
+      // Append: file rows go below the current ones, in file order. Rows whose
+      // Tag, QR or Barcode is already in the log are skipped (same rule as within the file).
+      function appendImport(imp) {
+        const added = [];
+        let skipped = imp.skipped;
+        for (const r of imp.rows) {
+          const nqr = !isQrNF(r.qr) ? normalizeInstall(r.qr) : null;
+          if (tagSet.has(r.tag) || (nqr && scannedSet.has(nqr)) || (r.barcode && r.barcode !== 'NOT FOUND' && mappedBarcodeSet.has(r.barcode))) { skipped++; continue; }
+          added.push(r);
+        }
+        const min = log.reduce((m, r) => Math.min(m, r.order), Infinity);
+        const start = isFinite(min) ? min - 1 : Date.now();
+        added.forEach((r, i) => { r.order = start - i; });
+        log = log.concat(added);
+        added.forEach(persistRow);
+        rebuildSets();
+        saveLog();
+        renderLog();
+        toast('Appended ' + added.length + ' row' + (added.length === 1 ? '' : 's'), 'green');
+        if (skipped) toast(skipped + ' duplicate or blank row' + (skipped === 1 ? '' : 's') + ' skipped', 'orange', 9000);
         if (imp.missing.length) toast('Not on this phone: plan ' + imp.missing.join(', ') + ' — add it to see those pins', 'orange', 9000);
       }
 
@@ -2897,6 +2924,11 @@
           reader.readAsText(file);
         });
         $('btnImportCancel').addEventListener('click', closeImportModal);
+        $('btnImportAppend').addEventListener('click', () => {
+          const imp = pendingImport;
+          closeImportModal();
+          if (imp) applyImport(imp, 'append');
+        });
         $('btnImportConfirm').addEventListener('click', () => {
           const imp = pendingImport;
           closeImportModal();
