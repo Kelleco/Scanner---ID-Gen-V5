@@ -46,6 +46,8 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - Manual text input fallback (Enter to submit), with an optional **Tag** override field positioned directly above it (see §2)
 - Zoom slider (1×–4×); uses hardware zoom on Android Chrome
 - **🔦 Light** button (shown while the camera runs): turns the phone's torch on/off via html5-qrcode's `torchFeature()`; yellow while on. Stopping the camera turns it off; placement (camera paused) leaves it as it is. Where unsupported (iPhone/iPad Safari) a tap shows an explanatory toast
+- **Next ID** line under the Scanner heading: the tag the next scan will get (same as the Next ID preview under ID Format)
+- **Device** dropdown at the bottom of the Scanner box (shown only while the camera runs): *(none)* + the device list, pre-selecting the last device picked (`qrtag_last_device`, shared with the placement banner). Rows added while the camera runs (scan or manual entry) get that Device; with the camera off new rows have no device
 - Haptic feedback (Vibration API) on successful scan
 - Audio feedback (Web Audio API): single high-pitched beep on success, low-pitched double-beep on failure. QR mode: Install No found / not found in the loaded CSV. Mapped Barcode mode: 2 identical reads accepted / second read did not match the first (independent of CSV match). Duplicates are silent.
 - 1.5–3s cooldown between scan events to prevent duplicate triggers

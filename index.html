@@ -91,7 +91,10 @@
 
     <section class="bg-white rounded-lg shadow p-4 space-y-3">
       <div class="flex items-center justify-between">
-        <h2 class="font-semibold">Scanner</h2>
+        <div>
+          <h2 class="font-semibold">Scanner</h2>
+          <div class="text-xs text-gray-500">Next ID: <span id="scanNextId" class="mono font-semibold text-gray-900"></span></div>
+        </div>
         <button id="modeToggle" class="text-xs px-3 py-1 rounded font-medium bg-blue-100 text-blue-800 hover:bg-blue-200">QR Mode &rarr; Install No</button>
       </div>
       <div id="reader"></div>
@@ -113,6 +116,10 @@
         <div id="bufferDots" class="flex gap-1 items-center"></div>
         <span id="bufferLabel"></span>
       </div>
+      <label id="scanDeviceWrap" class="hidden flex items-center gap-2 text-sm">
+        <span>Device</span>
+        <select id="scanDevice" class="flex-1 rounded border-gray-300 text-sm py-1 pl-2 pr-7"></select>
+      </label>
     </section>
     </div>
 
@@ -733,7 +740,12 @@
 
       const $ = id => document.getElementById(id);
 
-      function refreshPreview() { $('nextIdPreview').textContent = nextTagId(); renderPlanModeBanner(); }
+      function refreshPreview() {
+        const next = nextTagId();
+        $('nextIdPreview').textContent = next;
+        $('scanNextId').textContent = next;
+        renderPlanModeBanner();
+      }
 
       function syncAlphaModeUI() {
         const alpha = isAlphaMode();
@@ -916,6 +928,11 @@
         sel.value = current || '';
       }
 
+      // The scanner's Device dropdown (shown while the camera runs): new scans get this device.
+      function refreshScanDevice() {
+        fillDeviceSelect($('scanDevice'), devices.includes(lastDevice) ? lastDevice : '');
+      }
+
       function deviceButton(td, row) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -958,6 +975,7 @@
       }
 
       function renderOptions() {
+        refreshScanDevice();
         const locked = syncMode === 'sheet';
         optionsLockShown = locked;
         $('optNote').textContent = locked
@@ -1352,7 +1370,7 @@
           qr = csvIndex.byBarcode.get(value) || QR_NF;
         }
         const top = log.reduce((m, r) => Math.max(m, r.order), 0);
-        const row = { id: newRowId(), order: Math.max(Date.now(), top + 1), time: nowHHMMSS(), tag: tag, qr: qr, barcode: barcode };
+        const row = { id: newRowId(), order: Math.max(Date.now(), top + 1), time: nowHHMMSS(), tag: tag, device: scannerRunning ? $('scanDevice').value : '', qr: qr, barcode: barcode };
         log.unshift(row);
         persistRow(row);
         if (!isQrNF(qr)) scannedSet.add(normalizeInstall(qr));
@@ -1731,6 +1749,7 @@
         row.y = round5(y);
         row.device = $('placeDevice').value;
         setLastDevice(row.device);
+        refreshScanDevice();
         saveLog();
         persistRow(row);
         endPlacement();
@@ -2522,6 +2541,8 @@
           torchOn = false;
           $('btnTorch').classList.remove('hidden');
           renderTorch();
+          refreshScanDevice();
+          $('scanDeviceWrap').classList.remove('hidden');
           applyZoom(parseFloat($('zoom').value));
         } catch (err) {
           console.error(err);
@@ -2540,6 +2561,7 @@
         torchOn = false;   // stopping the camera turns the light off
         $('btnTorch').classList.add('hidden');
         renderTorch();
+        $('scanDeviceWrap').classList.add('hidden');
       }
 
       // ---------- Phone light (torch) ----------
@@ -2719,6 +2741,7 @@
         });
         $('zoom').addEventListener('input', (e) => applyZoom(parseFloat(e.target.value)));
         $('btnTorch').addEventListener('click', toggleTorch);
+        $('scanDevice').addEventListener('change', e => setLastDevice(e.target.value));
 
         const submitManual = () => {
           const v = $('manualInput').value;
