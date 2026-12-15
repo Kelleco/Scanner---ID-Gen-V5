@@ -66,7 +66,7 @@ Load CSV database → Configure ID format → Start camera → Scan item
 - **Numeric vs. alpha mode:** if Start # is a lowercase letter, IDs increment alphabetically Excel-style (`a → b → … → z → aa → ab …`); any letters typed into Start # are forced lowercase. Otherwise IDs increment numerically with zero-padding
 - **Descending (DEC):** when enabled, the sequence decrements toward its floor — `1` in numeric mode, `'a'` in alpha mode — and stays at the floor once reached
 - Auto-increments (or decrements) on each accepted scan
-- Skips any ID already present in the log (no duplicates)
+- Skips any number (or letter run) already used in the log under the current Prefix, whatever its suffix, so changing the Suffix carries on the count (`RS009-AL` → `RS010-AK`); `RS1` and `RS001` count as the same number (no duplicates)
 - **Manual Tag override:** an optional Tag input (shown above the manual value input). When a value is entered, it is used as the Tag for the next entry instead of an auto-generated ID, and **no sequential number is consumed** (the next-ID preview is unaffected, so the following normal entry still gets the expected sequential ID). Applies to manual Add **and** live camera scans in both QR and Mapped Barcode modes. The field is cleared after each entry; a typed Tag that duplicates an existing one is rejected (orange toast)
 
 ### 3. CSV Database Integration

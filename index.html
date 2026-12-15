@@ -641,25 +641,36 @@
         const prefix = (config.prefix || '').toUpperCase();
         const suffix = (config.suffix || '').toUpperCase();
         const desc = !!config.descending;
-        if (isAlphaMode()) {
+        const alpha = isAlphaMode();
+        // Numbers (or letter runs) already used under this Prefix, whatever the
+        // suffix, so changing the Suffix carries on the count (RS009-AL -> RS010-AK).
+        // RS1 and RS001 are the same number.
+        const used = new Set();
+        const lead = alpha ? /^[a-z]+/ : /^\d+/;
+        for (const tag of tagSet) {
+          if (!tag.startsWith(prefix)) continue;
+          const m = lead.exec(tag.slice(prefix.length));
+          if (m) used.add(alpha ? m[0] : parseInt(m[0], 10));
+        }
+        if (alpha) {
           let seq = config.start;
-          let id;
+          let cur;
           do {
-            id = prefix + seq + suffix;
+            cur = seq;
             if (desc) { if (seq === 'a') break; seq = prevAlpha(seq); }
             else seq = nextAlpha(seq);
-          } while (tagSet.has(id));
-          return id;
+          } while (used.has(cur));
+          return prefix + cur + suffix;
         }
         const minDigits = Math.max(1, Math.min(10, config.minDigits | 0 || 1));
         let n = desc ? Math.max(1, config.start | 0) : Math.max(0, config.start | 0);
-        let id;
+        let cur;
         do {
-          id = prefix + String(n).padStart(minDigits, '0') + suffix;
+          cur = n;
           if (desc) { if (n <= 1) break; n--; }
           else n++;
-        } while (tagSet.has(id));
-        return id;
+        } while (used.has(cur));
+        return prefix + String(cur).padStart(minDigits, '0') + suffix;
       }
 
       function ingestCsvText(text, name, persist) {
