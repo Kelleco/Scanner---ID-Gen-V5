@@ -209,7 +209,7 @@
           <span class="font-medium">DEC</span>
         </label>
       </div>
-      <div class="grid grid-cols-3 gap-3">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <label class="block">
           <span class="text-xs text-gray-600">Prefix</span>
           <input id="cfgPrefix" type="text" maxlength="10" class="mono mt-1 w-full rounded border-gray-300 px-2 py-1" placeholder="RS">
@@ -221,6 +221,10 @@
         <label class="block">
           <span class="text-xs text-gray-600">Min Digits</span>
           <input id="cfgDigits" type="number" min="1" max="10" value="3" class="mono mt-1 w-full rounded border-gray-300 px-2 py-1">
+        </label>
+        <label class="block">
+          <span class="text-xs text-gray-600">Suffix</span>
+          <input id="cfgSuffix" type="text" maxlength="10" class="mono mt-1 w-full rounded border-gray-300 px-2 py-1">
         </label>
       </div>
       <div class="text-sm text-gray-600">Next ID: <span id="nextIdPreview" class="mono font-semibold text-gray-900">RS001</span></div>
@@ -383,7 +387,7 @@
       let lastScannedTime = 0;
       let sortState = { col: null, dir: 'asc' };
 
-      let config = { prefix: 'RS', start: 1, minDigits: 3, descending: false };
+      let config = { prefix: 'RS', suffix: '', start: 1, minDigits: 3, descending: false };
       const deleteTimers = new WeakMap();
 
       let qrInstance = null;
@@ -635,12 +639,13 @@
 
       function nextTagId() {
         const prefix = (config.prefix || '').toUpperCase();
+        const suffix = (config.suffix || '').toUpperCase();
         const desc = !!config.descending;
         if (isAlphaMode()) {
           let seq = config.start;
           let id;
           do {
-            id = prefix + seq;
+            id = prefix + seq + suffix;
             if (desc) { if (seq === 'a') break; seq = prevAlpha(seq); }
             else seq = nextAlpha(seq);
           } while (tagSet.has(id));
@@ -650,7 +655,7 @@
         let n = desc ? Math.max(1, config.start | 0) : Math.max(0, config.start | 0);
         let id;
         do {
-          id = prefix + String(n).padStart(minDigits, '0');
+          id = prefix + String(n).padStart(minDigits, '0') + suffix;
           if (desc) { if (n <= 1) break; n--; }
           else n++;
         } while (tagSet.has(id));
@@ -772,6 +777,7 @@
 
       function renderConfigInputs() {
         $('cfgPrefix').value = config.prefix;
+        $('cfgSuffix').value = config.suffix || '';
         $('cfgStart').value = config.start;
         $('cfgDigits').value = config.minDigits;
         $('cfgDescending').checked = !!config.descending;
@@ -2781,6 +2787,11 @@
         $('cfgPrefix').addEventListener('input', (e) => {
           config.prefix = e.target.value.toUpperCase().slice(0, 10);
           e.target.value = config.prefix;
+          saveConfig(); refreshPreview();
+        });
+        $('cfgSuffix').addEventListener('input', (e) => {
+          config.suffix = e.target.value.toUpperCase().slice(0, 10);
+          e.target.value = config.suffix;
           saveConfig(); refreshPreview();
         });
         $('cfgStart').addEventListener('input', (e) => {

@@ -60,6 +60,7 @@ Load CSV database → Configure ID format → Start camera → Scan item
   - **Prefix** — 0–10 characters, auto-uppercased
   - **Start #** — either an integer ≥ 0 (numeric mode, default: 1) **or** a lowercase letter sequence (alpha mode)
   - **Min Digits** — zero-padding width 1–10 (default: 1); auto-set to 0 and disabled while in alpha mode
+  - **Suffix** — optional, 0–10 characters, auto-uppercased; added after the number or letters (`RS001-A`). Empty by default, so IDs are unchanged unless set
   - **DEC** — checkbox justified right of the ID Format heading; when checked, the sequence counts *down* toward its floor instead of up
 - Live preview of next ID to be generated (e.g., `RS001`)
 - **Numeric vs. alpha mode:** if Start # is a lowercase letter, IDs increment alphabetically Excel-style (`a → b → … → z → aa → ab …`); any letters typed into Start # are forced lowercase. Otherwise IDs increment numerically with zero-padding
@@ -194,6 +195,7 @@ Ported from the Device Tracker app. Backend: `apps-script/Code.gs`, deployed by 
 | QR scan | Rejected if already in `scannedSet`, or if the value is not found in the loaded CSV (no row, no ID) |
 | Barcode scan | Rejected if already in `mappedBarcodeSet` |
 | Prefix | Max 10 characters |
+| Suffix | Max 10 characters (optional) |
 | Start # | Integer ≥ 0 (numeric mode) or lowercase letters a–z (alpha mode) |
 | Min Digits | 1–10 (forced to 0 and disabled in alpha mode) |
 | CSV columns | Must contain `install no.` and `barcode` headers |
